@@ -46,6 +46,12 @@ jobs:
   # suite CI runs and the two cannot drift apart.
   tests:
     uses: ./.github/workflows/tests.yml
+    # A called workflow gets no more than its caller grants, and tests.yml has a
+    # job that files an issue when the nightly run fails. Without this grant
+    # GitHub refuses to start the whole run (startup_failure, as v0.3.0 first did).
+    permissions:
+      contents: read
+      issues: write
 
   build:
     runs-on: ubuntu-latest
