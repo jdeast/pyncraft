@@ -6,6 +6,7 @@ from .event import BlockEvent, ChatEvent, ArrowHitEvent
 from .util import flatten
 from warnings import warn
 from .logger import *
+import re
 import sys
 import time
 
@@ -124,6 +125,32 @@ class CmdPlayer(CmdPositioner):
         return CmdPositioner.getTilePos(self, self.playerId)
     def setTilePos(self, x:int, y:int, z:int) -> None:
         return CmdPositioner.setTilePos(self, self.playerId, x, y, z)
+
+    def getAbsPos(self) -> Vec3:
+        """Player position in real world coordinates => Vec3
+
+        Unlike getPos, this ignores the server's `location` setting, so it is
+        the position F3 shows even on a server whose coordinates are RELATIVE
+        to the spawn point.
+
+        FruitJuice 0.5.4 and older answer with Java's Location.toString(),
+        "Location{world=...,x=1.5,y=64.0,z=2.5,pitch=...,yaw=...}", rather
+        than x,y,z. Both shapes are read here, so this works either way.
+        """
+        s = self.conn.sendReceive(self.pkg + b".getAbsPos", self.playerId)
+        if s.startswith("Location{"):
+            found = dict(re.findall(r"\b([xyz])=(-?[0-9.]+(?:[eE]-?[0-9]+)?)", s))
+            return Vec3(float(found["x"]), float(found["y"]), float(found["z"]))
+        return Vec3(*list(map(float, s.split(","))))
+
+    def setAbsPos(self, x:float, y:float, z:float) -> None:
+        """Move the player to real world coordinates (x,y,z)
+
+        The counterpart of getAbsPos: ignores the `location` setting, and keeps
+        the way the player is facing.
+        """
+        self.conn.send(self.pkg + b".setAbsPos", self.playerId, x, y, z)
+
     def getDirection(self) -> Vec3:
         return CmdPositioner.getDirection(self, self.playerId)
     def setDirection(self, x:float, y:float, z:float) -> None:
@@ -149,6 +176,22 @@ class CmdPlayer(CmdPositioner):
             mc.setWorld(mc.player.getWorld())
         """
         return self.conn.sendReceive(self.pkg + b".getWorld", self.playerId)
+
+    def setPlayer(self, name:str) -> None:
+        """Attach this session to the named player (name:str)
+
+        After this, player commands act on that player. It is the other way of
+        choosing a player, beside Minecraft.create(playerName=...), which sends
+        the player's entity id with every command instead. The two would fight,
+        so this also forgets any id given to create(): from here on mc.player
+        follows whoever the session is attached to.
+
+        The server answers nothing when it works, and keeps the current player
+        when nobody has that name. With nobody online at all it replies Fail,
+        which surfaces as a RequestError on the next command that reads a reply.
+        """
+        self.conn.send(self.pkg + b".setPlayer", name)
+        self.playerId = []
 
     def getFoodLevel(self) -> int:
         return self.conn.sendReceive(self.pkg + b".getFoodLevel", self.playerId)

@@ -232,3 +232,41 @@ def test_entity_remove_raises_for_a_player(mc):
     m = mc(["Fail,Cannot remove a player. Entity 42 is a player."])
     with pytest.raises(RequestError):
         m.entity.remove(42)
+
+
+# ── absolute positions and attaching to a player ─────────────────────────────
+
+def test_getabspos_reads_x_y_z(mc):
+    m = mc(["10.5,64.0,-20.5"])
+    assert m.player.getAbsPos() == Vec3(10.5, 64.0, -20.5)
+    assert m._fake.sent[-1].decode().strip() == "player.getAbsPos()"
+
+
+def test_getabspos_reads_the_location_tostring_of_older_servers(mc):
+    # FruitJuice up to 0.5.4 sent Location.toString() instead of x,y,z
+    m = mc(["Location{world=CraftWorld{key=minecraft:overworld},x=10.5,y=64.0,z=-20.5,pitch=45.0,yaw=90.0}"])
+    assert m.player.getAbsPos() == Vec3(10.5, 64.0, -20.5)
+
+
+def test_setabspos_sends_the_id_when_one_was_given(conn):
+    c = conn()
+    m = Minecraft(c, 42)
+    m.player.setAbsPos(1.5, 70, -3)
+    assert c._fake.sent[-1].decode().strip() == "player.setAbsPos(42,1.5,70,-3)"
+
+
+def test_setplayer_sends_only_the_name(conn):
+    # setPlayer takes a name, never the id prefix the other player commands get
+    c = conn()
+    m = Minecraft(c, 42)
+    m.player.setPlayer("steve")
+    assert c._fake.sent[-1].decode().strip() == "player.setPlayer(steve)"
+
+
+def test_setplayer_makes_later_commands_follow_the_attached_player(conn):
+    # an id from create() would override the attachment on every command
+    c = conn()
+    m = Minecraft(c, 42)
+    m.player.setPlayer("steve")
+    m.player.setPos(1, 2, 3)
+    assert c._fake.sent[-1].decode().strip() == "player.setPos(1,2,3)"
