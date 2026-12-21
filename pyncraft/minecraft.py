@@ -6,6 +6,7 @@ from .event import BlockEvent, ChatEvent, ArrowHitEvent
 from .util import flatten
 from warnings import warn
 from .logger import *
+import re
 import sys
 import time
 
@@ -75,7 +76,15 @@ class CmdPositioner:
     def setPitch(self, ID, pitch) -> None:
         """Set pitch if the entity"""
         self.conn.send(self.pkg + b".setPitch", ID, pitch)
-        
+
+    def addForce(self, ID, x:float, y:float, z:float) -> None:
+        """Add to the entity's velocity (entityId:int, x,y,z)
+
+        Values are small: 1 is roughly 20 blocks a second, so 0.5 is already a
+        decent jump. Floats, not ints -- integers only give "still" or "launched".
+        """
+        self.conn.send(self.pkg + b".addForce", ID, x, y, z)
+
     def setting(self, setting, status) -> None:
         """Set a player setting (setting, status). keys: autojump"""
         self.conn.send(self.pkg + b".setting", setting, 1 if bool(status) else 0)
@@ -90,6 +99,15 @@ class CmdEntity(CmdPositioner):
         
         Also can be used to find name of entity if entity is not a player."""
         return self.conn.sendReceive(b"entity.getName", ID)
+
+    def remove(self, ID) -> int:
+        """Remove an entity, undoing a spawnEntity (entityId:int) => id:int
+
+        Without this anything spawned was permanent, so a script that spawned
+        in a loop left the world full of animals. The server refuses to remove
+        a player, and says so, which raises RequestError here.
+        """
+        return int(self.conn.sendReceive(b"entity.remove", ID))
 
 
 class CmdPlayer(CmdPositioner):
@@ -107,6 +125,32 @@ class CmdPlayer(CmdPositioner):
         return CmdPositioner.getTilePos(self, self.playerId)
     def setTilePos(self, x:int, y:int, z:int) -> None:
         return CmdPositioner.setTilePos(self, self.playerId, x, y, z)
+
+    def getAbsPos(self) -> Vec3:
+        """Player position in real world coordinates => Vec3
+
+        Unlike getPos, this ignores the server's `location` setting, so it is
+        the position F3 shows even on a server whose coordinates are RELATIVE
+        to the spawn point.
+
+        FruitJuice 0.5.4 and older answer with Java's Location.toString(),
+        "Location{world=...,x=1.5,y=64.0,z=2.5,pitch=...,yaw=...}", rather
+        than x,y,z. Both shapes are read here, so this works either way.
+        """
+        s = self.conn.sendReceive(self.pkg + b".getAbsPos", self.playerId)
+        if s.startswith("Location{"):
+            found = dict(re.findall(r"\b([xyz])=(-?[0-9.]+(?:[eE]-?[0-9]+)?)", s))
+            return Vec3(float(found["x"]), float(found["y"]), float(found["z"]))
+        return Vec3(*list(map(float, s.split(","))))
+
+    def setAbsPos(self, x:float, y:float, z:float) -> None:
+        """Move the player to real world coordinates (x,y,z)
+
+        The counterpart of getAbsPos: ignores the `location` setting, and keeps
+        the way the player is facing.
+        """
+        self.conn.send(self.pkg + b".setAbsPos", self.playerId, x, y, z)
+
     def getDirection(self) -> Vec3:
         return CmdPositioner.getDirection(self, self.playerId)
     def setDirection(self, x:float, y:float, z:float) -> None:
@@ -119,7 +163,36 @@ class CmdPlayer(CmdPositioner):
         return CmdPositioner.getPitch(self, self.playerId)
     def setPitch(self, pitch) -> None:
         return CmdPositioner.setPitch(self, self.playerId, pitch)
-    
+    def addForce(self, x:float, y:float, z:float) -> None:
+        return CmdPositioner.addForce(self, self.playerId, x, y, z)
+
+    def getWorld(self) -> str:
+        """The name of the world the player is in => str
+
+        Not necessarily the world this session builds in: setWorld moves the
+        session, not the player, so a player who walked through a portal is in
+        world_nether while blocks still land in world until the script follows:
+
+            mc.setWorld(mc.player.getWorld())
+        """
+        return self.conn.sendReceive(self.pkg + b".getWorld", self.playerId)
+
+    def setPlayer(self, name:str) -> None:
+        """Attach this session to the named player (name:str)
+
+        After this, player commands act on that player. It is the other way of
+        choosing a player, beside Minecraft.create(playerName=...), which sends
+        the player's entity id with every command instead. The two would fight,
+        so this also forgets any id given to create(): from here on mc.player
+        follows whoever the session is attached to.
+
+        The server answers nothing when it works, and keeps the current player
+        when nobody has that name. With nobody online at all it replies Fail,
+        which surfaces as a RequestError on the next command that reads a reply.
+        """
+        self.conn.send(self.pkg + b".setPlayer", name)
+        self.playerId = []
+
     def getFoodLevel(self) -> int:
         return int(self.conn.sendReceive(self.pkg + b".getFoodLevel", self.playerId))
     
@@ -439,6 +512,50 @@ class Minecraft:
             sent += len(batch)
 
         return sent
+
+    def getBlockTypes(self) -> list:
+        """Every material this server can place => [name:str]
+
+        Read from the server, so it is right for its Minecraft version and
+        leaves out items that are not blocks. Prefer it to a hardcoded list.
+        """
+        return [b for b in self.conn.sendReceive(b"world.getBlockTypes").split(",") if b]
+
+    def getEntityTypes(self) -> list:
+        """Spawnable entity types => [(id, name)]
+
+        id is the old numeric id where the type has one, and otherwise its name:
+        anything added since 1.13 (warden, allay, camel) has no number. Either
+        is accepted by spawnEntity.
+        """
+        types = []
+        for pair in self.conn.sendReceive(b"world.getEntityTypes").split("|"):
+            if pair:
+                id_, _, name = pair.partition(",")
+                types.append((int(id_) if id_.lstrip("-").isdigit() else id_, name))
+        return types
+
+    def getWorlds(self) -> list:
+        """The names of every world on the server => [name:str]
+
+        For example ["world", "world_nether", "world_the_end"]. The names come
+        from the server's folders, so they are not always those three.
+        """
+        return [w for w in self.conn.sendReceive(b"world.getWorlds").split("|") if w]
+
+    def getCurrentWorld(self) -> str:
+        """The name of the world this session is building in => str"""
+        return self.conn.sendReceive(b"world.getCurrentWorld")
+
+    def setWorld(self, name:str) -> str:
+        """Build in another world from now on (name:str) => name:str
+
+        Every session starts in the server's first world. This moves only the
+        session, not any player: every later coordinate is read in the new
+        world, while people carry on playing wherever they are. An unknown name
+        raises RequestError; getWorlds() lists the real ones.
+        """
+        return self.conn.sendReceive(b"world.setWorld", name)
 
     def getHeight(self, x:int, z:int) -> int:
         """Get the height of the world (x,z) => int
