@@ -121,13 +121,13 @@ class CmdPlayer(CmdPositioner):
         return CmdPositioner.setPitch(self, self.playerId, pitch)
     
     def getFoodLevel(self) -> int:
-        return self.conn.sendReceive(self.pkg + b".getFoodLevel", self.playerId)
+        return int(self.conn.sendReceive(self.pkg + b".getFoodLevel", self.playerId))
     
     def setFoodLevel(self, foodLevel:int) -> None:
         self.conn.send(self.pkg + b".setFoodLevel", self.playerId, foodLevel)
         
     def getHealth(self) -> float:
-        return self.conn.sendReceive(self.pkg + b".getHealth", self.playerId)
+        return float(self.conn.sendReceive(self.pkg + b".getHealth", self.playerId))
     
     def setHealth(self, health:float) -> None:
         self.conn.send(self.pkg + b".setHealth", self.playerId, health)
@@ -234,7 +234,7 @@ class Minecraft:
         self.settings = settings
 
     def getBlock(self, x:int, y:int, z:int) -> str:
-        """Get block (x,y,z) => id:int"""
+        """Get block (x,y,z) => material name such as OAK_STAIRS"""
         return self.conn.sendReceive(b"world.getBlock", x, y, z)
 
     def getBlockData(self, x, y=None, z=None, parse: bool = True) -> dict:
@@ -441,8 +441,12 @@ class Minecraft:
         return sent
 
     def getHeight(self, x:int, z:int) -> int:
-        """Get the height of the world (x,z) => int"""
-        return self.conn.sendReceive(b"world.getHeight", x, z)
+        """Get the height of the world (x,z) => int
+
+        The y of the highest block in that column. This used to return the
+        reply as a string ("64"), so getHeight(x, z) + 1 raised TypeError.
+        """
+        return int(self.conn.sendReceive(b"world.getHeight", x, z))
 
     def getPlayerEntityIds(self) -> list:
         """Get the entity ids of the connected players => [id:int]"""
