@@ -178,3 +178,48 @@ def test_a_missing_material_is_an_error_rather_than_a_bad_build():
     a = np.ones((1, 1, 1), dtype=int)
     with pytest.raises(ValueError):
         list(voxel.commands_for(a, [None], (0, 0, 0), None))
+
+
+# ── the server's limit on one fill ───────────────────────────────────────────
+
+def _volume(a):
+    return (a[3] - a[0] + 1) * (a[4] - a[1] + 1) * (a[5] - a[2] + 1)
+
+
+def test_a_box_over_the_servers_limit_is_split_without_gaps_or_overlap():
+    from pyncraft import voxel
+    solid = np.ones((130, 64, 257), dtype=np.int32)
+    rebuilt = np.zeros_like(solid)
+    commands = list(voxel.commands_for(solid, ["STONE"], (5, -60, 7)))
+    assert len(commands) > 1
+    for name, a in commands:
+        assert name == b"world.setBlocks" and a[6] == "STONE"
+        assert _volume(a) <= voxel.MAX_FILL_BLOCKS
+        rebuilt[a[0] - 5:a[3] - 4, a[1] + 60:a[4] + 61, a[2] - 7:a[5] - 6] += 1
+    assert (rebuilt == 1).all()
+
+
+def test_a_box_exactly_at_the_limit_is_left_whole():
+    from pyncraft import voxel
+    solid = np.ones((100, 100, 100), dtype=np.int32)
+    assert len(list(voxel.commands_for(solid, ["STONE"]))) == 1
+
+
+def test_big_boxes_are_paced_rather_than_sent_all_at_once(monkeypatch):
+    # Under 512 commands, so counting commands alone would send them together.
+    from pyncraft import minecraft
+    batches, naps = [], []
+
+    class Conn:
+        def build(self, name, *args):
+            return args
+
+        def sendBatch(self, batch, chunk):
+            batches.append(sum(_volume(a) for a in batch))
+
+    monkeypatch.setattr(minecraft.time, "sleep", naps.append)
+    mc = minecraft.Minecraft(Conn(), [])
+    mc.buildVoxels(np.ones((200, 100, 200), dtype=np.int32), "STONE",
+                   origin=(0, 0, 0), blocks_per_second=1_000_000)
+    assert sum(batches) == 4_000_000
+    assert max(batches) <= 2_000_000 and naps

@@ -15,23 +15,19 @@ class FakeSocket:
 
     def __init__(self, replies=()):
         self.sent = []
-        self._to_read = "".join(r + "\n" for r in replies)
+        self._to_read = [(r + "\n").encode("utf-8") for r in replies]
         self.closed = False
 
     # Connection.__init__
     def connect(self, addr):
         pass
 
-    def makefile(self, mode, encoding=None):
-        import io
-        return io.StringIO(self._to_read)
-
     def sendall(self, data):
         self.sent.append(data)
 
-    # drain()
+    # One reply per call, then b"", which is how a socket reports a hang-up.
     def recv(self, n):
-        return b""
+        return self._to_read.pop(0) if self._to_read else b""
 
     def close(self):
         self.closed = True
@@ -84,9 +80,9 @@ def test_receive_raises_when_the_server_hangs_up(conn):
         c.receive()
 
 
-def test_receive_uses_one_file_object_so_batched_replies_are_not_lost(conn):
+def test_two_replies_in_one_segment_are_both_kept(conn):
     # a fresh makefile() per call buffered both replies and threw one away
-    c = conn(["first", "second"])
+    c = conn(["first\nsecond"])
     assert c.receive() == "first"
     assert c.receive() == "second"
 
@@ -270,3 +266,16 @@ def test_setplayer_makes_later_commands_follow_the_attached_player(conn):
     m.player.setPlayer("steve")
     m.player.setPos(1, 2, 3)
     assert c._fake.sent[-1].decode().strip() == "player.setPos(1,2,3)"
+
+
+# ── chat ─────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("reply, expected", [
+    ("", []),
+    ("5,hello", [(5, "hello")]),
+    ("5,yes|no", [(5, "yes|no")]),
+    ("5,a, b|c|6,d", [(5, "a, b|c"), (6, "d")]),
+])
+def test_a_pipe_typed_in_chat_is_part_of_the_message(mc, reply, expected):
+    posts = mc([reply]).events.pollChatPosts()
+    assert [(p.entityId, p.message) for p in posts] == expected

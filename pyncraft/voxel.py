@@ -27,6 +27,25 @@ import numpy as np
 
 __all__ = ["decompose", "to_array", "commands_for"]
 
+# FruitJuice refuses a world.setBlocks bigger than this (MAX_FILL_BLOCKS in
+# CmdWorld.java), so that a mistyped coordinate cannot hang the server.
+MAX_FILL_BLOCKS = 1_000_000
+
+
+def _split(box, limit):
+    """Cut an inclusive (x1, y1, z1, x2, y2, z2) box until each piece fits limit."""
+    size = [box[i + 3] - box[i] + 1 for i in range(3)]
+    if size[0] * size[1] * size[2] <= limit:
+        yield box
+        return
+    axis = size.index(max(size))
+    middle = box[axis] + size[axis] // 2
+    low, high = list(box), list(box)
+    low[axis + 3] = middle - 1
+    high[axis] = middle
+    yield from _split(tuple(low), limit)
+    yield from _split(tuple(high), limit)
+
 
 def to_array(points, shape=None):
     """Turn a list of (x, y, z) or (x, y, z, material) into a labelled array.
@@ -125,7 +144,8 @@ def commands_for(array, palette, offset=(0, 0, 0), single=None):
     """Yield (name, args) command tuples for a labelled array.
 
     A one-block box becomes world.setBlock; anything larger becomes
-    world.setBlocks, which is the whole point.
+    world.setBlocks, which is the whole point. A box over MAX_FILL_BLOCKS
+    becomes several: the server refuses it whole, which left a hole in the build.
     """
     ox, oy, oz = offset
     for x1, y1, z1, x2, y2, z2, label in decompose(array):
@@ -136,5 +156,6 @@ def commands_for(array, palette, offset=(0, 0, 0), single=None):
         if (x1, y1, z1) == (x2, y2, z2):
             yield (b"world.setBlock", (x1 + ox, y1 + oy, z1 + oz, material))
         else:
-            yield (b"world.setBlocks",
-                   (x1 + ox, y1 + oy, z1 + oz, x2 + ox, y2 + oy, z2 + oz, material))
+            box = (x1 + ox, y1 + oy, z1 + oz, x2 + ox, y2 + oy, z2 + oz)
+            for piece in _split(box, MAX_FILL_BLOCKS):
+                yield (b"world.setBlocks", piece + (material,))
