@@ -153,3 +153,82 @@ def test_player_commands_send_no_id_by_default(mc):
     m = mc()
     m.player.setPos(10, 64, 20)
     assert m._fake.sent[-1].decode().strip() == "player.setPos(10,64,20)"
+
+
+# ── worlds ───────────────────────────────────────────────────────────────────
+
+def test_getworlds_splits_the_names(mc):
+    m = mc(["world|world_nether|world_the_end"])
+    assert m.getWorlds() == ["world", "world_nether", "world_the_end"]
+    assert m._fake.sent[-1].decode().strip() == "world.getWorlds()"
+
+
+def test_setworld_sends_the_name_and_returns_the_reply(mc):
+    m = mc(["world_nether"])
+    assert m.setWorld("world_nether") == "world_nether"
+    assert m._fake.sent[-1].decode().strip() == "world.setWorld(world_nether)"
+
+
+def test_setworld_raises_on_an_unknown_world(mc):
+    m = mc(["Fail,No world called nowhere. Use world.getWorlds() to see the names."])
+    with pytest.raises(RequestError):
+        m.setWorld("nowhere")
+
+
+def test_getcurrentworld(mc):
+    m = mc(["world_the_end"])
+    assert m.getCurrentWorld() == "world_the_end"
+    assert m._fake.sent[-1].decode().strip() == "world.getCurrentWorld()"
+
+
+def test_player_getworld_sends_the_id_when_one_was_given(conn):
+    c = conn(["world_nether"])
+    m = Minecraft(c, 42)
+    assert m.player.getWorld() == "world_nether"
+    assert c._fake.sent[-1].decode().strip() == "player.getWorld(42)"
+
+
+def test_player_getworld_sends_no_id_by_default(mc):
+    m = mc(["world"])
+    assert m.player.getWorld() == "world"
+    assert m._fake.sent[-1].decode().strip() == "player.getWorld()"
+
+
+# ── types the server can place and spawn ─────────────────────────────────────
+
+def test_getblocktypes_splits_the_names(mc):
+    m = mc(["STONE,OAK_STAIRS,RED_BED"])
+    assert m.getBlockTypes() == ["STONE", "OAK_STAIRS", "RED_BED"]
+
+
+def test_getentitytypes_keeps_names_for_types_with_no_number(mc):
+    # warden and friends have no pre-1.13 id, so the server sends the name twice
+    m = mc(["90,PIG|WARDEN,WARDEN|"])
+    assert m.getEntityTypes() == [(90, "PIG"), ("WARDEN", "WARDEN")]
+
+
+# ── forces and removing entities ─────────────────────────────────────────────
+
+def test_entity_addforce_sends_floats(mc):
+    m = mc()
+    m.entity.addForce(7, 0, 0.5, 0)
+    assert m._fake.sent[-1].decode().strip() == "entity.addForce(7,0,0.5,0)"
+
+
+def test_player_addforce_sends_the_id_when_one_was_given(conn):
+    c = conn()
+    m = Minecraft(c, 42)
+    m.player.addForce(0, 0.5, 0)
+    assert c._fake.sent[-1].decode().strip() == "player.addForce(42,0,0.5,0)"
+
+
+def test_entity_remove_returns_the_id(mc):
+    m = mc(["7"])
+    assert m.entity.remove(7) == 7
+    assert m._fake.sent[-1].decode().strip() == "entity.remove(7)"
+
+
+def test_entity_remove_raises_for_a_player(mc):
+    m = mc(["Fail,Cannot remove a player. Entity 42 is a player."])
+    with pytest.raises(RequestError):
+        m.entity.remove(42)
