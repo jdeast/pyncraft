@@ -970,10 +970,11 @@ class MinecraftTurtle:
             position = minecraft.Vec3(0, 0, 0)
         # set defaults
         self.mc = mc
-        # start position
-        self.startposition = position
-        # set turtle position
-        self.position = position
+        # Copies, one each. Sharing the caller's Vec3 meant every move also
+        # moved startposition, so home() went nowhere, and moved the caller's
+        # own variable too.
+        self.startposition = position.clone()
+        self.position = position.clone()
         # set turtle angles
         self.heading = 0
         self.verticalheading = 0
@@ -1024,14 +1025,17 @@ class MinecraftTurtle:
     def _moveTurtle(self, x, y, z):
         # get blocks between current position and next
         targetX, targetY, targetZ = int(x), int(y), int(z)
-        # if walking, set target Y to be height of world
-        if not self.flying:
-            targetY = self.mc.getHeight(targetX, targetZ)
         currentX, currentY, currentZ = int(self.position.x), int(self.position.y), int(self.position.z)
 
-        # clear the turtle
+        # clear the turtle, before asking for any height it could be part of
         if self.showturtle:
             self._clearTurtle(currentX, currentY, currentZ)
+
+        # If walking, stand ON the ground. getHeight is the y of the highest
+        # block, not of the air above it, so using it as it comes put the turtle
+        # in place of the ground, which then became air when it moved on.
+        if not self.flying:
+            targetY = y = self.mc.getHeight(targetX, targetZ) + 1
 
         # if speed is 0 and flying, just draw the line, else animate it
         if self.turtlespeed == 0 and self.flying:
@@ -1044,7 +1048,7 @@ class MinecraftTurtle:
                 # print blockBetween
                 # if walking update the y, to be the height of the world
                 if not self.flying:
-                    blockBetween.y = self.mc.getHeight(blockBetween.x, blockBetween.z)
+                    blockBetween.y = self.mc.getHeight(blockBetween.x, blockBetween.z) + 1
                 # draw the turtle
                 if self.showturtle:
                     self._drawTurtle(blockBetween.x, blockBetween.y, blockBetween.z)
@@ -1157,16 +1161,16 @@ class MinecraftTurtle:
         :param int z:
             the z position.
         """
-        # clear the turtle
+        # clear the turtle, from the block _moveTurtle drew it in
         if self.showturtle:
-            self._clearTurtle(self.position.x, self.position.y, self.position.z)
+            self._clearTurtle(int(self.position.x), int(self.position.y), int(self.position.z))
         # update the position
         self.position.x = x
         self.position.y = y
         self.position.z = z
         # draw the turtle
         if self.showturtle:
-            self._drawTurtle(self.position.x, self.position.y, self.position.z)
+            self._drawTurtle(int(self.position.x), int(self.position.y), int(self.position.z))
 
     def setheading(self, angle):
         """
@@ -1193,9 +1197,7 @@ class MinecraftTurtle:
         """
         reset the turtle's position
         """
-        self.position.x = self.startposition.x
-        self.position.y = self.startposition.y
-        self.position.z = self.startposition.z
+        self.setposition(self.startposition.x, self.startposition.y, self.startposition.z)
 
     def pendown(self):
         """
@@ -1213,7 +1215,7 @@ class MinecraftTurtle:
         """
         returns ``True`` if the pen is down
         """
-        return self.pendown
+        return self._pendown
 
     def fly(self):
         """

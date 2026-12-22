@@ -1,6 +1,7 @@
 import socket
 import select
 import sys
+import time
 from .util import flatten_parameters_to_bytestring
 
 """ @author: Aron Nieminen, Mojang AB"""
@@ -24,25 +25,56 @@ class Connection:
     def __init__(self, address, port):
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.socket.connect((address, port))
-        # One file object for the life of the connection. Building a new one per
-        # receive() gave each its own buffer, so when two replies arrived in the
-        # same TCP segment the first reader buffered both, returned one, and was
-        # then discarded along with the second.
-        self.fd = self.socket.makefile("r", encoding="utf-8")
-        self.lastSent = ""
+        # The one place received bytes live. receive() used to read through a
+        # file object with a buffer of its own while drain() read the socket
+        # directly, so drain() could neither see a reply that was already
+        # buffered nor avoid eating the front half of one still arriving.
+        self._buffer = bytearray()
+        self.lastSent = b""
+        # Commands that answer nothing on success but "Fail,..." on failure have
+        # been sent since the last reply we could place. See sendReceive().
+        self._unconfirmed = False
+        self._syncs = 0
+
+    def _fill(self):
+        """Read whatever the socket has into the buffer, waiting if it has nothing."""
+        data = self.socket.recv(65536)
+        if len(data) == 0:
+            raise ConnectionClosed(
+                "%s failed! Cause: connection closed" % self.lastSent.strip())
+        self._buffer += data
+
+    def _take_line(self):
+        """The next complete line in the buffer, or None if there is not one yet."""
+        end = self._buffer.find(b"\n")
+        if end < 0:
+            return None
+        line = bytes(self._buffer[:end]).rstrip(b"\r").decode("utf-8", "replace")
+        del self._buffer[:end + 1]
+        return line
+
+    def _is_sync(self, line):
+        return line.startswith("Fail,pyncraft.sync")
+
+    def _report(self, line):
+        """Say on stderr that nobody was waiting for this line."""
+        if not self._is_sync(line):
+            sys.stderr.write("pyncraft: an earlier command was refused, or was not "
+                             "waited for: <%s>\n" % line)
 
     def drain(self):
-        """Drains the socket of incoming data"""
+        """Discard replies nobody is waiting for, reporting them on stderr.
+
+        Whole lines only. The tail of a line still on its way stays in the
+        buffer, so its other half cannot be mistaken for the next answer.
+        """
+        while select.select([self.socket], [], [], 0.0)[0]:
+            self._fill()
         while True:
-            readable, _, _ = select.select([self.socket], [], [], 0.0)
-            if not readable:
+            line = self._take_line()
+            if line is None:
                 break
-            data = self.socket.recv(1500)
-            if len(data) == 0:
-                raise ConnectionClosed("%s failed! Cause: connection closed" % self.lastSent.strip())
-            e =  "Drained Data: <%s>\n"%data.strip().decode('utf-8', 'replace')
-            e += "Last Message: <%s>\n"%self.lastSent.strip().decode('utf-8', 'replace')
-            sys.stderr.write(e)
+            self._report(line)
 
     def send(self, f, *data):
         """
@@ -97,25 +129,84 @@ class Connection:
         """
         self.drain()
         self.lastSent = s
+        self._unconfirmed = True
         self.socket.sendall(s)
+
+    def _read_line(self):
+        """The next line from the server, waiting for it if necessary."""
+        while True:
+            line = self._take_line()
+            if line is None:
+                self._fill()
+            elif not self._is_sync(line):   # a late answer to an old _resync()
+                return line
+
+    def _is_failure(self, line):
+        return line.split(",", 1)[0] == Connection.RequestFailed
+
+    def _error(self, line):
+        # Everything after "Fail,", which may itself contain commas. Taking the
+        # last comma-separated piece turned "No room above 1,319,3 for ..." into
+        # "3 for ...".
+        return RequestError("%s failed! Cause: %s"
+                            % (self.lastSent.strip(), line.partition(",")[2]))
 
     def receive(self):
         """Receives data. Note that the trailing newline '\n' is trimmed"""
-        line = self.fd.readline()
-        if line == "":
-            # readline only returns empty at EOF, i.e. the server hung up. This
-            # used to fall through and be returned as a perfectly ordinary answer.
-            raise ConnectionClosed(
-                "%s failed! Cause: connection closed" % self.lastSent.strip())
-        s = line.rstrip("\n")
-        checkFail = s.split(",")
-        if checkFail[0] == Connection.RequestFailed:
-            # clear anything still queued, or the next call reads this failure's tail
-            self.drain()
-            raise RequestError("%s failed! Cause: %s" % (self.lastSent.strip(),checkFail[-1]))
-        return s
+        line = self._read_line()
+        if self._is_failure(line):
+            raise self._error(line)
+        return line
+
+    SYNC_TIMEOUT = 5.0
+
+    def _resync(self):
+        """Every line the server had still to send us, in order.
+
+        Asks for something no server supports, under a name used only once. The
+        refusal quotes the name, so it is recognisable, and replies come back in
+        the order they were asked for, so once it arrives nothing else is on its
+        way. A server that does not quote the name costs one timeout.
+        """
+        self._syncs += 1
+        name = "pyncraft.sync%d" % self._syncs
+        self.socket.sendall(name.encode() + b"()\n")
+        lines = []
+        deadline = time.monotonic() + self.SYNC_TIMEOUT
+        while True:
+            line = self._take_line()
+            if line is None:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([self.socket], [], [], left)[0]:
+                    return lines
+                self._fill()
+            elif line.startswith("Fail,%s " % name):
+                return lines
+            elif not self._is_sync(line):
+                lines.append(line)
 
     def sendReceive(self, *data):
-        """Sends and receive data"""
+        """Send a command and return its reply.
+
+        Replies carry nothing to say which command they answer, and a command
+        like setBlock answers only when it fails. So a "Fail," arriving here may
+        belong to a setBlock sent earlier, with the real answer still to come.
+        Raising it straight away blamed the wrong command, and left that answer
+        to be returned by the NEXT call: getHeight(20, 0) quietly gave the
+        height of (10, 0).
+
+        When that is possible, collect everything still owed. Ours was the last
+        command sent, so ours is the last line; the rest are older failures.
+        """
+        unconfirmed = self._unconfirmed
         self.send(*data)
-        return self.receive()
+        line = self._read_line()
+        if unconfirmed and self._is_failure(line):
+            lines = [line] + self._resync()
+            for earlier in lines[:-1]:
+                self._report(earlier)
+            line = lines[-1]
+        self._unconfirmed = False
+        if self._is_failure(line):
+            raise self._error(line)
+        return line

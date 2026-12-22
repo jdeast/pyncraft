@@ -263,7 +263,10 @@ class CmdEvents:
     def pollChatPosts(self):
         """Triggered by posts to chat => [ChatEvent]"""
         s = self.conn.sendReceive(b"events.chat.posts")
-        events = [e for e in s.split("|") if e]
+        # Posts are separated by "|", which people also type. Only one followed
+        # by "<entity id>," starts a new post; splitting on every one made
+        # "yes|no" raise ValueError in whatever script was listening.
+        events = [e for e in re.split(r"\|(?=\d+,)", s) if e]
         return [ChatEvent.Post(int(e[:e.find(",")]), e[e.find(",") + 1:]) for e in events]
 
 
@@ -487,20 +490,26 @@ class Minecraft:
         sent = 0
         placed = 0
         batch = []
+        batch_blocks = 0
         started = time.time()
 
         for name, args in voxel.commands_for(array, pal, (ox, oy, oz), block):
             batch.append(self.conn.build(name, *args))
             if name == b"world.setBlocks":
                 x1, y1, z1, x2, y2, z2 = args[:6]
-                placed += (abs(x2 - x1) + 1) * (abs(y2 - y1) + 1) * (abs(z2 - z1) + 1)
+                blocks = (abs(x2 - x1) + 1) * (abs(y2 - y1) + 1) * (abs(z2 - z1) + 1)
             else:
-                placed += 1
+                blocks = 1
+            placed += blocks
+            batch_blocks += blocks
 
-            if len(batch) >= chunk:
+            # Also stop at a second's worth of blocks: a few hundred commands
+            # can be a few hundred MILLION blocks, all landing in one tick.
+            if len(batch) >= chunk or (budget and batch_blocks >= budget):
                 self.conn.sendBatch(batch, chunk=chunk)
                 sent += len(batch)
                 batch = []
+                batch_blocks = 0
                 if budget:
                     # How far ahead of the budget we are, and wait it out.
                     ahead = placed / float(budget) - (time.time() - started)

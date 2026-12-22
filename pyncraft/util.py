@@ -17,5 +17,8 @@ def _misc_to_bytes(m):
     Convert an arbitrary object into a string encoded as a UTF8 series of bytes.
 
     See `Connection.send` for more details.
+
+    A command is one line, so a line break inside an argument becomes a space.
+    Left in, postToChat("hi\\nthere") was two broken commands.
     """
-    return str(m).encode("utf8")
+    return str(m).replace("\r\n", " ").replace("\n", " ").replace("\r", " ").encode("utf8")

@@ -148,3 +148,63 @@ def test_penup_stops_drawing(mc):
     t.penup()
     t.forward(4)
     assert not [b for b in mc.blocks.values() if b == "RED_CONCRETE"]
+
+
+def test_isdown_reports_the_pen(mc):
+    # returned the pendown METHOD, which is always true
+    t = MinecraftTurtle(mc, Vec3(0, 64, 0))
+    assert t.isdown() is True
+    t.penup()
+    assert t.isdown() is False
+
+
+def test_home_goes_back_to_the_start_and_leaves_the_callers_position_alone(mc):
+    start = Vec3(0, 64, 0)
+    t = MinecraftTurtle(mc, start)
+    t.speed(0)
+    t.forward(5)
+    t.home()
+    assert (t.position.x, t.position.y, t.position.z) == (0, 64, 0)
+    assert start == Vec3(0, 64, 0)
+    assert [p for p, b in mc.blocks.items() if b == "DIAMOND_BLOCK"] == [(0, 64, 0)]
+
+
+class Ground(RecordingMinecraft):
+    """Rising ground, with getHeight as the server does it: the highest block."""
+
+    def __init__(self):
+        super().__init__()
+        for x in range(-1, 10):
+            for y in range(0, 1 + x // 3):
+                self.blocks[(x, y, 0)] = "GRASS_BLOCK"
+            self.blocks[(x, -1, 0)] = "DIRT"
+
+    def getHeight(self, x, z):
+        return max(y for (bx, y, bz), b in self.blocks.items()
+                   if (bx, bz) == (x, z) and b != "AIR")
+
+
+def walk(pen):
+    ground = Ground()
+    before = {p: b for p, b in ground.blocks.items()}
+    t = MinecraftTurtle(ground, Vec3(0, 1, 0))
+    t.penblock("RED_CONCRETE")
+    t.SPEEDTIMES = {6: 0}
+    t.walk()
+    if not pen:
+        t.penup()
+    t.forward(4)
+    t.forward(4)
+    return before, {p: b for p, b in ground.blocks.items() if b != "AIR"}, t
+
+
+def test_a_walking_turtle_leaves_the_ground_as_it_was():
+    before, after, t = walk(pen=False)
+    assert after.pop((8, 3, 0)) == "DIAMOND_BLOCK"     # standing on it
+    assert after == before
+    assert t.position.y == 3
+
+
+def test_a_walking_turtle_draws_on_the_surface():
+    _, after, _ = walk(pen=True)
+    assert [after[(x, x // 3, 0)] for x in range(0, 9)] == ["RED_CONCRETE"] * 9
