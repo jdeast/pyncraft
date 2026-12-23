@@ -1,4 +1,4 @@
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from .connection import Connection
 from .vec3 import Vec3
 from .event import BlockEvent, ChatEvent, ArrowHitEvent
@@ -207,7 +207,7 @@ class CmdPlayer(CmdPositioner):
         self.conn.send(self.pkg + b".setHealth", self.playerId, health)
     
     def sendTitle(self, title:str, subTitle:str="", fadeIn:int=10, stay:int=70, fadeOut:int=20) -> None:
-        self.conn.send(self.pkg + b".sendTitle", self.playerId, title, subTitle, fadeIn, stay, fadeOut)
+        self.conn.send(self.pkg + b".sendTitle", self.playerId, encode_line(title), encode_line(subTitle), fadeIn, stay, fadeOut)
  
 class CmdPlayerEntity(CmdPlayer):
     """ use entity to build a player """
@@ -269,6 +269,17 @@ class CmdEvents:
         # "yes|no" raise ValueError in whatever script was listening.
         events = [e for e in re.split(r"\|(?=\d+,)", s) if e]
         return [ChatEvent.Post(int(e[:e.find(",")]), e[e.find(",") + 1:]) for e in events]
+
+
+def encode_line(text) -> str:
+    """One line of a sign or title, with only what would break it escaped.
+
+    The protocol splits on commas, so "Sit, please" used to arrive as two lines
+    and push the last one off the sign. A % is escaped only where the server
+    would take it for an escape, so ordinary text goes out as it always did.
+    """
+    s = re.sub(r"%(?=[0-9A-Fa-f]{2})", "%25", str(text))
+    return s.replace(",", "%2C").replace("\r", "").replace("\n", " ")
 
 
 def reshape_blocks(names, xs, ys, zs):
@@ -374,6 +385,20 @@ class Minecraft:
         """
         blocks = self.conn.sendReceive(b"world.getBlocks", x1, y1, z1, x2, y2, z2)
         return reshape_blocks(blocks.split(","),
+                              abs(x1 - x2) + 1, abs(y1 - y2) + 1, abs(z1 - z2) + 1)
+
+    def getBlocksData(self, x1:int, y1:int, z1:int, x2:int, y2:int, z2:int) -> list:
+        """A cuboid of blocks with their states, as nested lists indexed [y][x][z].
+
+        Like getBlocks, but "OAK_STAIRS[facing=east;half=top;...]" rather than
+        "OAK_STAIRS". That is how setBlock and setBlocks take them, so a build
+        can be read here and put down again somewhere else, facing the right
+        way. Needs FruitJuice 0.5.8.
+        """
+        reply = self.conn.sendReceive(b"world.getBlocksData", x1, y1, z1, x2, y2, z2)
+        kinds, _, which = reply.partition("/")
+        kinds = kinds.split("|")
+        return reshape_blocks([kinds[int(i)] for i in which.split(",")],
                               abs(x1 - x2) + 1, abs(y1 - y2) + 1, abs(z1 - z2) + 1)
 
     # DIRECTION: NORTH SOUTH EAST WEST
@@ -619,7 +644,8 @@ class Minecraft:
             
         signType = signType.upper()
         if signType not in minecraftSignsType: raise Exception("Sign name error")
-        self.conn.send(b"world.setSign", x, y, z , signType, signDir, line1 ,line2 ,line3 ,line4)
+        self.conn.send(b"world.setSign", x, y, z , signType, signDir,
+                       *map(encode_line, (line1, line2, line3, line4)))
     
     def setWallSign(self, x:int, y:int, z:int, signType:str, signDir:int, line1="",line2="",line3="",line4="") -> None:
         minecraftSignsType = ["SPRUCE_WALL_SIGN","ACACIA_WALL_SIGN","BIRCH_WALL_SIGN","DARK_OAK_WALL_SIGN","JUNGLE_WALL_SIGN","OAK_WALL_SIGN"]
@@ -641,8 +667,16 @@ class Minecraft:
             
         signType = signType.upper()
         if signType not in minecraftSignsType: raise Exception("Sign name error")
-        self.conn.send(b"world.setWallSign", x, y, z , signType, signDir, line1 ,line2 ,line3 ,line4)
+        self.conn.send(b"world.setWallSign", x, y, z , signType, signDir,
+                       *map(encode_line, (line1, line2, line3, line4)))
         
+    def getSign(self, x:int, y:int, z:int) -> list:
+        """The four lines on the front of a sign (x,y,z) => [str, str, str, str]
+
+        Raises RequestError if the block is not a sign. Needs FruitJuice 0.5.8.
+        """
+        return [unquote(line) for line in self.conn.sendReceive(b"world.getSign", x, y, z).split(",")]
+
     def setContainerItem(self, x:int, y:int, z:int, slot:int, item:str, amount:int=1) -> None:
         """Put an item in one slot of a chest, barrel, furnace, shelf... (x,y,z,slot,item,[amount])
 
@@ -675,6 +709,25 @@ class Minecraft:
         # Percent-encoded, because the protocol splits on commas and line breaks.
         text = [quote(str(s), safe=" ") for s in (title, author, *pages)]
         self.conn.send(b"world.setBook", x, y, z, slot, text)
+
+    def getEntities(self, x1:int, y1:int, z1:int, x2:int, y2:int, z2:int, entityType:str="") -> list:
+        """Everything alive or lying about in a region => [(id, type, Vec3)]
+
+        For example getEntities(0, 60, 0, 50, 90, 50, "VILLAGER"). Without a type
+        it is all of them, including players, item frames and dropped items. The
+        most is 128 by 128 blocks at a time.
+
+        The ids work with mc.entity until this connection closes. The server
+        holds up to 64 chunks for that, so when searching a large place, deal
+        with each part before moving to the next. Needs FruitJuice 0.5.8.
+        """
+        args = [x1, y1, z1, x2, y2, z2] + ([entityType] if entityType else [])
+        found = []
+        for entry in self.conn.sendReceive(b"world.getEntities", *args).split("|"):
+            if entry:
+                id_, type_, x, y, z = entry.split(",")
+                found.append((int(id_), type_, Vec3(float(x), float(y), float(z))))
+        return found
 
     def spawnEntity(self, x:int, y:int, z:int, entityID:int) -> int:
         """Spawn entity (x,y,z,id,[data])"""
