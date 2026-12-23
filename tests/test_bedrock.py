@@ -1,7 +1,7 @@
 """The Bedrock bridge, against a pretend game.
 
-The pretend game answers the way Bedrock is believed to. This proves the bridge
-is consistent, not that a real Bedrock agrees with it.
+The pretend game answers the way Bedrock 1.26.71 did when tried by hand on
+Dec 23, 2026. A later version may not.
 """
 import asyncio
 import base64
@@ -69,10 +69,15 @@ class PretendGame:
         if w[0] == "setblock":
             if w[4] == "stoen":
                 return -1, {"statusMessage": 'Syntax error: Unexpected "stoen"'}
-            self.blocks[tuple(map(int, w[1:4]))] = w[4]
+            where = tuple(map(int, w[1:4]))
+            if self.blocks.get(where, "air") == w[4] or where[1] > 319:
+                return -2147352576, {"statusMessage": "The block couldn't be placed"}
+            self.blocks[where] = w[4]
         if w[0] == "testforblock":
+            if int(w[2]) > 319:
+                return -1, {"statusMessage": "Cannot test for block outside of the world"}
             if self.blocks.get(tuple(map(int, w[1:4])), "air") != w[4]:
-                return -1, {"statusMessage": "The block at 1,2,3 is Block of Gold (expected: Air)."}
+                return -2147352576, {"statusMessage": "The block at 1,2,3 is Block of Gold (expected: Air)."}
         if w[0] == "querytarget":
             return 0, {"details": json.dumps([{"position": {"x": 1.5, "y": 65.62, "z": -3.5}, "yRot": -90.0}])}
         if w[0] == "list":
@@ -126,7 +131,7 @@ def test_pyncraft_works_as_it_is(bridge):
     assert (pos.x, pos.y, pos.z) == (1.5, 64.0, -3.5)
     assert float(mc.player.getRotation()) == 270
     mc.setBlock(1, 2, 3, "GOLD_BLOCK")
-    assert mc.getBlock(1, 2, 3) == "BLOCK_OF_GOLD"
+    assert mc.getBlock(1, 2, 3) == "GOLD_BLOCK"
     assert mc.getBlock(9, 9, 9) == "AIR"
     mc.postToChat('Hello, "you"')
     assert mc.getHeight(0, 0) == 63
@@ -204,3 +209,30 @@ def test_an_encrypted_connection_is_turned_away_at_once(bridge):
         writer.write(b"\x16\x03\x01\x02\x00")
         return await asyncio.wait_for(reader.read(), 2)
     assert bridge.on_loop(go()) == b""
+
+
+def test_a_block_that_is_there_already_is_not_a_failure(bridge, capsys):
+    mc = connect(bridge)
+    mc.setBlock(1, 2, 3, "GOLD_BLOCK")
+    mc.setBlock(1, 2, 3, "GOLD_BLOCK")
+    mc.getHeight(0, 0)
+    assert capsys.readouterr().err.count("Fail") == 0
+    mc.setBlock(1, 500, 3, "GOLD_BLOCK")
+    mc.getHeight(0, 0)
+    assert "couldn't be placed" in capsys.readouterr().err
+
+
+def test_reading_an_area_is_indexed_like_fruitjuice(bridge):
+    mc = connect(bridge)
+    mc.setBlock(1, 0, 2, "GOLD_BLOCK")
+    assert mc.getBlocks(0, 0, 0, 1, 1, 2) == [
+        [["AIR"] * 3, ["AIR", "AIR", "GOLD_BLOCK"]], [["AIR"] * 3, ["AIR"] * 3]]
+    with pytest.raises(RequestError, match="at once"):
+        mc.getBlocks(0, 0, 0, 99, 99, 99)
+
+
+@pytest.mark.parametrize("shown, name", [
+    ("Block of Raw Gold", "RAW_GOLD_BLOCK"), ("Jack o'Lantern", "JACK_O_LANTERN"),
+    ("Monster Spawner", "SPAWNER"), ("Oak Stairs", "OAK_STAIRS")])
+def test_names_as_the_game_shows_them(shown, name):
+    assert bedrock.shown_name(shown) == name

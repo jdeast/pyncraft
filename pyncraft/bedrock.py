@@ -31,11 +31,16 @@ import uuid
 
 GAME_PORT, SCRATCH_PORT, PYTHON_PORT = 14712, 14711, 4711
 
+# "localhost" is either of these, and which one is tried first is up to Windows.
+THIS_COMPUTER = ("127.0.0.1", "::1")
+
 # Bedrock refuses more than 100 commands waiting at once.
 MAX_WAITING = 60
 # The most blocks one Bedrock /fill may write, and FruitJuice's own limit.
 MAX_FILL = 32768
 MAX_BLOCKS = 1_000_000
+# Reading is one question per block, a few hundred a second.
+MAX_READ = 10_000
 TIMEOUT = 10
 # /querytarget gives the height of a player's eyes, not of their feet.
 EYE_HEIGHT = 1.62
@@ -50,6 +55,15 @@ JAVA_TO_BEDROCK = {
     "END_STONE_BRICKS": "end_bricks", "MAGMA_BLOCK": "magma",
     "SLIME_BLOCK": "slime", "SUGAR_CANE": "reeds", "JACK_O_LANTERN": "lit_pumpkin",
     "DIRT_PATH": "grass_path", "CAVE_AIR": "air", "VOID_AIR": "air",
+    "OAK_DOOR": "wooden_door", "REPEATER": "unpowered_repeater",
+    "COMPARATOR": "unpowered_comparator",
+}
+
+# Bedrock tells us what a block is by the name on its tooltip, in the game's
+# language. In English most are the Java names with spaces; "Block of Gold" and
+# these are not.
+SHOWN_AS = {
+    "MONSTER_SPAWNER": "SPAWNER", "REDSTONE_DUST": "REDSTONE_WIRE",
 }
 
 
@@ -292,6 +306,14 @@ def boxes(x1, y1, z1, x2, y2, z2):
                 yield (x, y, z, min(x + 31, hi[0]), min(y + 31, hi[1]), min(z + 31, hi[2]))
 
 
+def shown_name(text):
+    """Block of Gold => GOLD_BLOCK, Jack o'Lantern => JACK_O_LANTERN"""
+    name = re.sub(r"[^\w]+", "_", text.strip().upper()).strip("_")
+    if name.startswith("BLOCK_OF_"):
+        name = name[len("BLOCK_OF_"):] + "_BLOCK"
+    return SHOWN_AS.get(name, name)
+
+
 class Session:
     """One connected script. do_ commands say nothing unless they fail, as in
     FruitJuice; get_ commands always answer."""
@@ -349,16 +371,31 @@ class Session:
     async def do_world_setBlock(self, x, y, z, block, facing=None, face=None):
         if facing or face:
             raise Refused("a facing does not work in Bedrock yet")
-        await self.game.command("setblock %d %d %d %s" % (*at(x, y, z), block_name(block)))
+        name = block_name(block)
+        await self.place("setblock %d %d %d %s" % (*at(x, y, z), name), at(x, y, z), name)
 
     async def do_world_setBlocks(self, x1, y1, z1, x2, y2, z2, block):
         name = block_name(block)
-        await asyncio.gather(*[self.game.command("fill %d %d %d %d %d %d %s" % (*b, name))
+        await asyncio.gather(*[self.place("fill %d %d %d %d %d %d %s" % (*b, name), b[:3], name)
                                for b in boxes(*at(x1, y1, z1), *at(x2, y2, z2))])
 
+    async def place(self, command, where, name):
+        """Bedrock calls it a failure when the block is there already. That is
+        what the script wanted, so look before passing the failure on."""
+        try:
+            await self.game.command(command)
+        except Refused:
+            try:
+                await self.game.command("testforblock %d %d %d %s" % (*where, name))
+            except Refused:
+                pass
+            else:
+                return
+            raise
+
     async def get_world_getBlock(self, x, y, z):
-        """Bedrock only answers "is it this?". When it is not, the message says
-        what it is, in the game's language rather than as a block's name."""
+        """Bedrock only answers "is it this?", but when it is not, it says what
+        it is."""
         try:
             await self.game.command("testforblock %d %d %d air" % at(x, y, z))
             return "AIR"
@@ -366,7 +403,17 @@ class Session:
             m = re.search(r"\bis (.+?) \(", str(e))
             if m is None:
                 raise
-            return m.group(1).strip().upper().replace(" ", "_")
+            return shown_name(m.group(1))
+
+    async def get_world_getBlocks(self, x1, y1, z1, x2, y2, z2):
+        a, b = at(x1, y1, z1), at(x2, y2, z2)
+        spans = [range(min(p, q), max(p, q) + 1) for p, q in zip(a, b)]
+        volume = math.prod(map(len, spans))
+        if volume > MAX_READ:
+            raise Refused("that region is %d blocks; the most Bedrock can read at once is %d" % (volume, MAX_READ))
+        xs, ys, zs = spans
+        return ",".join(await asyncio.gather(*[self.get_world_getBlock(x, y, z)
+                                               for y in ys for x in xs for z in zs]))
 
     async def get_world_getHeight(self, x, z):
         x, _, z = at(x, 0, z)
@@ -536,7 +583,7 @@ async def serve_scratch(game, reader, writer):
         writer.close()
 
 
-async def run(game_host="0.0.0.0", game_port=GAME_PORT, scratch_port=SCRATCH_PORT,
+async def run(game_host=None, game_port=GAME_PORT, scratch_port=SCRATCH_PORT,
               python_port=PYTHON_PORT, logfile=None):
     """Start listening => (game, [servers])"""
     game = Game(logfile)
@@ -556,7 +603,7 @@ async def main():
     parser.add_argument("--log", help="write everything said to and by the game to this file")
     options = parser.parse_args()
     logfile = open(options.log, "a", encoding="utf-8") if options.log else None
-    _, servers = await run("127.0.0.1" if options.this_computer_only else "0.0.0.0", logfile=logfile)
+    _, servers = await run(THIS_COMPUTER if options.this_computer_only else None, logfile=logfile)
     log("Ready. In a Bedrock world with cheats on, type:\n\n    /connect localhost:%d\n" % GAME_PORT)
     await asyncio.gather(*[s.serve_forever() for s in servers])
 
