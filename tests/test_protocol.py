@@ -279,3 +279,41 @@ def test_setplayer_makes_later_commands_follow_the_attached_player(conn):
 def test_a_pipe_typed_in_chat_is_part_of_the_message(mc, reply, expected):
     posts = mc([reply]).events.pollChatPosts()
     assert [(p.entityId, p.message) for p in posts] == expected
+
+
+# ── containers and books ─────────────────────────────────────────────────────
+
+def world_with(conn, replies=()):
+    mc = Minecraft.__new__(Minecraft)
+    mc.conn = conn(replies)
+    return mc
+
+
+def test_set_container_item(conn):
+    mc = world_with(conn)
+    mc.setContainerItem(1, 2, 3, 4, "BREAD", 12)
+    assert last_sent(mc.conn) == "world.setContainerItem(1,2,3,4,BREAD,12)"
+
+
+def test_get_container_leaves_out_empty_slots(conn):
+    mc = world_with(conn, ["27|0,BREAD,12|26,COMPASS,1", "27"])
+    assert mc.getContainer(1, 2, 3) == {0: ("BREAD", 12), 26: ("COMPASS", 1)}
+    assert mc.getContainer(1, 2, 3) == {}
+
+
+def test_book_text_survives_the_comma_and_line_splitting(conn):
+    from urllib.parse import unquote
+    mc = world_with(conn)
+    pages = ["One, two\nthree", "100% (sure) + é"]
+    mc.setBook(1, 2, 3, 0, "Tides, mostly", "Me", pages)
+    line = last_sent(mc.conn)
+    args = line[len("world.setBook("):-1].split(",")
+    assert args[:4] == ["1", "2", "3", "0"]
+    assert [unquote(a) for a in args[4:]] == ["Tides, mostly", "Me"] + pages
+    assert "\n" not in line
+
+
+def test_a_book_of_one_page_may_be_given_as_a_string(conn):
+    mc = world_with(conn)
+    mc.setBook(1, 2, 3, 0, "T", "Me", "all of it")
+    assert last_sent(mc.conn) == "world.setBook(1,2,3,0,T,Me,all of it)"

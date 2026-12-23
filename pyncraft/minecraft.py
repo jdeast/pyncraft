@@ -1,3 +1,4 @@
+from urllib.parse import quote
 from .connection import Connection
 from .vec3 import Vec3
 from .event import BlockEvent, ChatEvent, ArrowHitEvent
@@ -642,6 +643,39 @@ class Minecraft:
         if signType not in minecraftSignsType: raise Exception("Sign name error")
         self.conn.send(b"world.setWallSign", x, y, z , signType, signDir, line1 ,line2 ,line3 ,line4)
         
+    def setContainerItem(self, x:int, y:int, z:int, slot:int, item:str, amount:int=1) -> None:
+        """Put an item in one slot of a chest, barrel, furnace, shelf... (x,y,z,slot,item,[amount])
+
+        Slots count from 0, left to right and top to bottom. "AIR" empties one.
+        Each half of a double chest has its own 0 to 26. Needs FruitJuice 0.5.7.
+        """
+        self.conn.send(b"world.setContainerItem", x, y, z, slot, item, amount)
+
+    def getContainer(self, x:int, y:int, z:int) -> dict:
+        """What is in a chest, barrel, shelf... (x,y,z) => {slot: (item, amount)}
+
+        Slots that are empty are left out. Needs FruitJuice 0.5.7.
+        """
+        contents = {}
+        for entry in self.conn.sendReceive(b"world.getContainer", x, y, z).split("|")[1:]:
+            slot, item, amount = entry.split(",")
+            contents[int(slot)] = (item, int(amount))
+        return contents
+
+    def setBook(self, x:int, y:int, z:int, slot:int, title:str, author:str, pages) -> None:
+        """Put a written book in a container (x,y,z,slot,title,author,[page, page...])
+
+        On a lectern the slot is 0. Pages may hold commas and line breaks. The
+        game allows 32 characters of title, 100 pages and 1023 characters a
+        page, but a page shows only about 14 short lines: read it in the game
+        before trusting that the end is visible. Needs FruitJuice 0.5.7.
+        """
+        if isinstance(pages, str):
+            pages = [pages]
+        # Percent-encoded, because the protocol splits on commas and line breaks.
+        text = [quote(str(s), safe=" ") for s in (title, author, *pages)]
+        self.conn.send(b"world.setBook", x, y, z, slot, text)
+
     def spawnEntity(self, x:int, y:int, z:int, entityID:int) -> int:
         """Spawn entity (x,y,z,id,[data])"""
         return int(self.conn.sendReceive(b"world.spawnEntity", x, y, z, entityID))
