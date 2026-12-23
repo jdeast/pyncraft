@@ -317,3 +317,33 @@ def test_a_book_of_one_page_may_be_given_as_a_string(conn):
     mc = world_with(conn)
     mc.setBook(1, 2, 3, 0, "T", "Me", "all of it")
     assert last_sent(mc.conn) == "world.setBook(1,2,3,0,T,Me,all of it)"
+
+
+# ── reading back what is there ───────────────────────────────────────────────
+
+def test_a_comma_on_a_sign_stays_in_its_line(conn):
+    mc = world_with(conn)
+    mc.setSign(1, 2, 3, "OAK_SIGN", "NORTH", "Sit, please", "100% wool", "50%25", "a\nb")
+    assert last_sent(mc.conn) == "world.setSign(1,2,3,OAK_SIGN,NORTH,Sit%2C please,100% wool,50%2525,a b)"
+    mc.setWallSign(1, 2, 3, "OAK_WALL_SIGN", "EAST", "x, y")
+    assert last_sent(mc.conn) == "world.setWallSign(1,2,3,OAK_WALL_SIGN,EAST,x%2C y,,,)"
+
+
+def test_get_sign_keeps_blank_lines(conn):
+    mc = world_with(conn, [",Sit%2C please,100%25,"])
+    assert mc.getSign(1, 2, 3) == ["", "Sit, please", "100%", ""]
+
+
+def test_get_blocks_data_is_indexed_like_get_blocks(conn):
+    mc = world_with(conn, ["AIR|OAK_STAIRS[facing=east;half=top]/0,0,0,1,0,0"])
+    blocks = mc.getBlocksData(0, 0, 0, 1, 0, 2)
+    assert blocks == [[["AIR"] * 3, ["OAK_STAIRS[facing=east;half=top]", "AIR", "AIR"]]]
+
+
+def test_get_entities(conn):
+    mc = world_with(conn, ["7,PIG,-0.5,64.0,3.5|8,COW,1.0,64.0,2.0", ""])
+    found = mc.getEntities(-5, 60, 0, 5, 70, 9)
+    assert [(i, t) for i, t, _ in found] == [(7, "PIG"), (8, "COW")]
+    assert (found[0][2].x, found[0][2].y, found[0][2].z) == (-0.5, 64.0, 3.5)
+    assert mc.getEntities(0, 0, 0, 1, 1, 1, "PIG") == []
+    assert last_sent(mc.conn) == "world.getEntities(0,0,0,1,1,1,PIG)"
