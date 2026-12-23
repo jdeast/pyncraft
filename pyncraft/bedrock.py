@@ -1,0 +1,615 @@
+"""Program a Bedrock world with no server and no plugin. PROTOTYPE.
+
+    python -m pyncraft.bedrock
+
+Then, in a Bedrock world with cheats on, type  /connect localhost:14712
+
+Bedrock can take commands from another program: /connect makes the GAME call out
+to it over a websocket. This is that program. To everything else it looks like a
+FruitJuice server, so pyncraft (port 4711) and the Scratch page (port 14711)
+talk to it as they are:
+
+    Bedrock  --/connect, 14712-->  this  <--4711---  pyncraft
+                                         <--14711--  Scratch
+
+A FruitJuice command comes in, one or more Bedrock commands go out, and the
+answer is translated back. What Bedrock has no command for is refused in words.
+
+Only the port for the game is open to the network, because the game may be on a
+tablet. The other two answer this computer only: whoever can reach them can run
+commands in the world.
+"""
+import argparse
+import asyncio
+import base64
+import hashlib
+import json
+import math
+import re
+import struct
+import uuid
+
+GAME_PORT, SCRATCH_PORT, PYTHON_PORT = 14712, 14711, 4711
+
+# "localhost" is either of these, and which one is tried first is up to Windows.
+THIS_COMPUTER = ("127.0.0.1", "::1")
+
+# Bedrock refuses more than 100 commands waiting at once.
+MAX_WAITING = 60
+# The most blocks one Bedrock /fill may write, and FruitJuice's own limit.
+MAX_FILL = 32768
+MAX_BLOCKS = 1_000_000
+# Reading is one question per block, a few hundred a second.
+MAX_READ = 10_000
+TIMEOUT = 10
+# /querytarget gives the height of a player's eyes, not of their feet.
+EYE_HEIGHT = 1.62
+
+# Some names that differ; not all of them. Bedrock says so when it does not
+# know one, and that reaches the script.
+JAVA_TO_BEDROCK = {
+    "BRICKS": "brick_block", "SNOW": "snow_layer", "SNOW_BLOCK": "snow",
+    "COBWEB": "web", "TERRACOTTA": "hardened_clay", "MELON": "melon_block",
+    "LILY_PAD": "waterlily", "SPAWNER": "mob_spawner", "NOTE_BLOCK": "noteblock",
+    "POWERED_RAIL": "golden_rail", "NETHER_BRICKS": "nether_brick",
+    "END_STONE_BRICKS": "end_bricks", "MAGMA_BLOCK": "magma",
+    "SLIME_BLOCK": "slime", "SUGAR_CANE": "reeds", "JACK_O_LANTERN": "lit_pumpkin",
+    "DIRT_PATH": "grass_path", "CAVE_AIR": "air", "VOID_AIR": "air",
+    "OAK_DOOR": "wooden_door", "REPEATER": "unpowered_repeater",
+    "COMPARATOR": "unpowered_comparator",
+}
+
+# Bedrock tells us what a block is by the name on its tooltip, in the game's
+# language. In English most are the Java names with spaces; "Block of Gold" and
+# these are not.
+SHOWN_AS = {
+    "MONSTER_SPAWNER": "SPAWNER", "REDSTONE_DUST": "REDSTONE_WIRE",
+}
+
+
+class Refused(Exception):
+    """Reported to the script as a Fail line."""
+
+
+def log(text):
+    print(text, flush=True)
+
+
+# ── websockets, the little of them that is needed ────────────────────────────
+
+class WebSocket:
+    """The server's end of one websocket. Standard library only, so that a
+    beginner has nothing more to install."""
+
+    def __init__(self, reader, writer):
+        self.reader, self.writer = reader, writer
+
+    @classmethod
+    async def accept(cls, reader, writer):
+        """Answer the handshake, or return None for something that is not one."""
+        try:
+            # Scratch tries an encrypted connection first, which begins with this
+            # byte. Turn it away at once, or it waits before trying a plain one.
+            head = await asyncio.wait_for(reader.readexactly(1), TIMEOUT)
+            if head == b"\x16":
+                return None
+            head += await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), TIMEOUT)
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError,
+                asyncio.TimeoutError, ConnectionError):
+            return None
+        headers = {}
+        for line in head.decode("latin-1").split("\r\n")[1:]:
+            name, _, value = line.partition(":")
+            headers[name.strip().lower()] = value.strip()
+        key = headers.get("sec-websocket-key")
+        if key is None:
+            return None
+        digest = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        reply = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
+                 "Sec-WebSocket-Accept: " + base64.b64encode(digest).decode()]
+        writer.write(("\r\n".join(reply) + "\r\n\r\n").encode())
+        await writer.drain()
+        return cls(reader, writer)
+
+    async def receive(self):
+        """The next whole message as text, or None once it is closed."""
+        message = b""
+        while True:
+            try:
+                first, second = await self.reader.readexactly(2)
+                size = second & 0x7F
+                if size == 126:
+                    size, = struct.unpack(">H", await self.reader.readexactly(2))
+                elif size == 127:
+                    size, = struct.unpack(">Q", await self.reader.readexactly(8))
+                if size > 16_000_000:
+                    return None
+                mask = await self.reader.readexactly(4) if second & 0x80 else None
+                data = await self.reader.readexactly(size)
+            except (asyncio.IncompleteReadError, ConnectionError):
+                return None
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            kind = first & 0x0F
+            if kind == 8:
+                return None
+            if kind == 9:
+                self._frame(10, data)
+            elif kind in (0, 1, 2):
+                message += data
+                if first & 0x80:
+                    return message.decode("utf-8", "replace")
+
+    def _frame(self, kind, data):
+        n = len(data)
+        head = bytes([0x80 | kind])
+        if n < 126:
+            head += bytes([n])
+        elif n < 65536:
+            head += b"\x7e" + struct.pack(">H", n)
+        else:
+            head += b"\x7f" + struct.pack(">Q", n)
+        self.writer.write(head + data)
+
+    async def send(self, text):
+        self._frame(1, text.encode("utf-8"))
+        await self.writer.drain()
+
+
+# ── the game ─────────────────────────────────────────────────────────────────
+
+class Game:
+    """Whichever Bedrock game is connected, if one is."""
+
+    def __init__(self, logfile=None):
+        self.ws = None
+        self.waiting = {}
+        self.room = asyncio.Semaphore(MAX_WAITING)
+        self.sessions = set()
+        self.logfile = logfile
+
+    def note(self, way, text):
+        if self.logfile:
+            self.logfile.write(way + " " + text + "\n")
+            self.logfile.flush()
+
+    async def _send(self, purpose, body, request):
+        text = json.dumps({"header": {"version": 1, "requestId": request,
+                                      "messagePurpose": purpose, "messageType": "commandRequest"},
+                           "body": body})
+        self.note(">", text)
+        await self.ws.send(text)
+
+    async def command(self, line):
+        """Run one command => the body of the reply. Raises Refused."""
+        async with self.room:
+            if self.ws is None:
+                raise Refused("no game is connected. In Minecraft, type /connect localhost:%d" % GAME_PORT)
+            request = str(uuid.uuid4())
+            reply = self.waiting[request] = asyncio.get_running_loop().create_future()
+            try:
+                await self._send("commandRequest", {"version": 1, "commandLine": line,
+                                                    "origin": {"type": "player"}}, request)
+                body = await asyncio.wait_for(reply, TIMEOUT)
+            except asyncio.TimeoutError:
+                raise Refused("Minecraft did not answer /" + line) from None
+            except ConnectionError:
+                raise Refused("the game has disconnected") from None
+            finally:
+                self.waiting.pop(request, None)
+        if body.get("statusCode", 0) != 0:
+            raise Refused(str(body.get("statusMessage") or "Minecraft refused /" + line))
+        return body
+
+    async def serve(self, reader, writer):
+        ws = await WebSocket.accept(reader, writer)
+        if ws is None:
+            writer.close()
+            return
+        if self.ws is not None:
+            log("Another game tried to connect; one at a time.")
+            writer.close()
+            return
+        self.ws = ws
+        log("Minecraft is connected. Say  test  in the game's chat to try it.")
+        try:
+            await self._send("subscribe", {"eventName": "PlayerMessage"}, str(uuid.uuid4()))
+            while (text := await ws.receive()) is not None:
+                self.note("<", text)
+                try:
+                    self._received(json.loads(text))
+                except (ValueError, AttributeError) as e:
+                    log("Could not read a message from the game: %s" % e)
+        except ConnectionError:
+            pass
+        finally:
+            self.ws = None
+            for reply in self.waiting.values():
+                if not reply.done():
+                    reply.set_exception(ConnectionResetError())
+            writer.close()
+            log("Minecraft has disconnected.")
+
+    def _received(self, message):
+        header, body = message.get("header", {}), message.get("body", {})
+        reply = self.waiting.get(header.get("requestId"))
+        if reply is not None:
+            if not reply.done():
+                reply.set_result(body)
+            return
+        # The name and the fields have both moved between versions.
+        if (header.get("eventName") or body.get("eventName")) != "PlayerMessage":
+            return
+        old = body.get("properties", {})
+        said = body.get("message", old.get("Message"))
+        who = body.get("sender", old.get("Sender"))
+        kind = body.get("type", old.get("MessageType", "chat"))
+        if said is None or kind != "chat":
+            return                          # our own /tellraw may come back as one
+        if said.strip().lower() == "test":
+            self.testing = asyncio.ensure_future(self_test(self))
+        for session in self.sessions:
+            session.chats.append((who, said))
+
+    async def where(self, player="@s"):
+        """(x, y of the feet, z, yaw)"""
+        body = await self.command("querytarget " + player)
+        details = body.get("details")
+        if isinstance(details, str):
+            details = json.loads(details)
+        if not details:
+            raise Refused("Minecraft did not say where the player is")
+        place = details[0]["position"]
+        return place["x"], place["y"] - EYE_HEIGHT, place["z"], details[0].get("yRot", 0.0) % 360
+
+
+# ── FruitJuice's commands, in Bedrock's ──────────────────────────────────────
+
+def block_name(name):
+    """STONE => stone, BRICKS => brick_block"""
+    if "[" in name:
+        raise Refused("block states, as in %s, do not work in Bedrock yet" % name)
+    name = name.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9_]+", name):
+        raise Refused("there is no block called " + name)
+    return JAVA_TO_BEDROCK.get(name, name.lower())
+
+
+def quoted(text):
+    """A player's name for a command line. Names cannot hold a quote."""
+    return '"' + str(text).replace('"', "").replace("\n", " ") + '"'
+
+
+def rawtext(text):
+    return json.dumps({"rawtext": [{"text": text}]}, ensure_ascii=False)
+
+
+def decode_line(text):
+    """FruitJuice 0.5.8's %2C for a comma, leaving any other percent sign alone."""
+    return text.replace("%2C", ",").replace("%25", "%")
+
+
+def at(x, y, z):
+    return tuple(math.floor(float(v)) for v in (x, y, z))
+
+
+def boxes(x1, y1, z1, x2, y2, z2):
+    """Cut a cuboid into pieces that /fill will take."""
+    lo = [min(a, b) for a, b in ((x1, x2), (y1, y2), (z1, z2))]
+    hi = [max(a, b) for a, b in ((x1, x2), (y1, y2), (z1, z2))]
+    volume = math.prod(h - l + 1 for l, h in zip(lo, hi))
+    if volume > MAX_BLOCKS:
+        raise Refused("that fill is %d blocks; the most is %d" % (volume, MAX_BLOCKS))
+    for x in range(lo[0], hi[0] + 1, 32):
+        for y in range(lo[1], hi[1] + 1, 32):
+            for z in range(lo[2], hi[2] + 1, 32):
+                yield (x, y, z, min(x + 31, hi[0]), min(y + 31, hi[1]), min(z + 31, hi[2]))
+
+
+def shown_name(text):
+    """Block of Gold => GOLD_BLOCK, Jack o'Lantern => JACK_O_LANTERN"""
+    name = re.sub(r"[^\w]+", "_", text.strip().upper()).strip("_")
+    if name.startswith("BLOCK_OF_"):
+        name = name[len("BLOCK_OF_"):] + "_BLOCK"
+    return SHOWN_AS.get(name, name)
+
+
+class Session:
+    """One connected script. do_ commands say nothing unless they fail, as in
+    FruitJuice; get_ commands always answer."""
+
+    def __init__(self, game, reply):
+        self.game, self.reply = game, reply
+        self.chats = []
+        self.names = {}         # id => player name; Bedrock has no numbers for them
+        self.player = "@s"      # whoever typed /connect
+        self.setters = []       # still on their way
+
+    async def line(self, line):
+        """Run one FruitJuice command and send back its answer, if it has one."""
+        if not line.strip():
+            return
+        m = re.fullmatch(r"\s*([\w.]+)\((.*)\)\s*", line, re.S)
+        if m is None:
+            await self.settle()
+            await self.reply("Fail,Malformed command. Expected name(arguments), got: " + line.strip())
+            return
+        name, args = m.group(1), m.group(2).split(",") if m.group(2) else []
+        method = name.replace(".", "_")
+        setter = getattr(self, "do_" + method, None)
+        getter = getattr(self, "get_" + method, None)
+        if setter is not None:
+            # Not waited for: one at a time, a wall would take minutes. The game
+            # runs them in the order they were sent.
+            self.setters.append(asyncio.ensure_future(self._answer(name, setter, args, False)))
+            if len(self.setters) >= 2 * MAX_WAITING:
+                await self.settle()
+            return
+        # Clients expect the failures of earlier setters before this answer.
+        await self.settle()
+        if getter is None:
+            await self.reply("Fail,%s is not supported in Bedrock." % name)
+            return
+        await self.reply(await self._answer(name, getter, args, True))
+
+    async def settle(self):
+        """Wait for everything sent so far, and report what failed."""
+        tasks, self.setters = self.setters, []
+        for failure in await asyncio.gather(*tasks):
+            if failure is not None:
+                await self.reply(failure)
+
+    async def _answer(self, name, method, args, wanted):
+        try:
+            answer = await method(*args)
+            return str(answer) if wanted else None
+        except (Refused, TypeError, ValueError, KeyError, IndexError) as e:
+            return "Fail,%s: %s" % (name, " ".join(str(e).split()))
+
+    # blocks
+
+    async def do_world_setBlock(self, x, y, z, block, facing=None, face=None):
+        if facing or face:
+            raise Refused("a facing does not work in Bedrock yet")
+        name = block_name(block)
+        await self.place("setblock %d %d %d %s" % (*at(x, y, z), name), at(x, y, z), name)
+
+    async def do_world_setBlocks(self, x1, y1, z1, x2, y2, z2, block):
+        name = block_name(block)
+        await asyncio.gather(*[self.place("fill %d %d %d %d %d %d %s" % (*b, name), b[:3], name)
+                               for b in boxes(*at(x1, y1, z1), *at(x2, y2, z2))])
+
+    async def place(self, command, where, name):
+        """Bedrock calls it a failure when the block is there already. That is
+        what the script wanted, so look before passing the failure on."""
+        try:
+            await self.game.command(command)
+        except Refused:
+            try:
+                await self.game.command("testforblock %d %d %d %s" % (*where, name))
+            except Refused:
+                pass
+            else:
+                return
+            raise
+
+    async def get_world_getBlock(self, x, y, z):
+        """Bedrock only answers "is it this?", but when it is not, it says what
+        it is."""
+        try:
+            await self.game.command("testforblock %d %d %d air" % at(x, y, z))
+            return "AIR"
+        except Refused as e:
+            m = re.search(r"\bis (.+?) \(", str(e))
+            if m is None:
+                raise
+            return shown_name(m.group(1))
+
+    async def get_world_getBlocks(self, x1, y1, z1, x2, y2, z2):
+        a, b = at(x1, y1, z1), at(x2, y2, z2)
+        spans = [range(min(p, q), max(p, q) + 1) for p, q in zip(a, b)]
+        volume = math.prod(map(len, spans))
+        if volume > MAX_READ:
+            raise Refused("that region is %d blocks; the most Bedrock can read at once is %d" % (volume, MAX_READ))
+        xs, ys, zs = spans
+        return ",".join(await asyncio.gather(*[self.get_world_getBlock(x, y, z)
+                                               for y in ys for x in xs for z in zs]))
+
+    async def get_world_getHeight(self, x, z):
+        x, _, z = at(x, 0, z)
+        body = await self.game.command("gettopsolidblock %d 319 %d" % (x, z))
+        return body["position"]["y"]
+
+    # people
+
+    async def players(self):
+        body = await self.game.command("list")
+        names = [n.strip() for n in str(body.get("players", "")).split(",") if n.strip()]
+        for name in names:
+            if name not in self.names.values():
+                self.names[len(self.names) + 1] = name
+        return [i for i, n in self.names.items() if n in names]
+
+    async def get_world_getPlayerIds(self):
+        return "|".join(map(str, await self.players()))
+
+    async def get_world_getPlayerId(self, name):
+        await self.players()
+        for i, n in self.names.items():
+            if n == name:
+                return i
+        raise Refused("That player is not in the game.")
+
+    async def do_player_setPlayer(self, name):
+        await self.get_world_getPlayerId(name)
+        self.player = quoted(name)
+
+    def who(self, args, count):
+        """pyncraft may put a player's id in front. => (target, the rest)"""
+        if len(args) == count + 1 and args[0].strip().isdigit():
+            return quoted(self.names[int(args[0])]), args[1:]
+        if len(args) != count:
+            raise Refused("expected %d arguments, got %d" % (count, len(args)))
+        return self.player, args
+
+    async def get_player_getPos(self, *args):
+        x, y, z, _ = await self.game.where(self.who(args, 0)[0])
+        return "%s,%s,%s" % (x, round(y, 3), z)
+
+    async def get_player_getTile(self, *args):
+        x, y, z, _ = await self.game.where(self.who(args, 0)[0])
+        return "%d,%d,%d" % at(x, y + 0.01, z)
+
+    async def get_player_getRotation(self, *args):
+        return (await self.game.where(self.who(args, 0)[0]))[3]
+
+    async def do_player_setPos(self, *args):
+        who, (x, y, z) = self.who(args, 3)
+        await self.game.command("tp %s %.3f %.3f %.3f" % (who, float(x), float(y), float(z)))
+
+    async def do_player_setTile(self, *args):
+        who, (x, y, z) = self.who(args, 3)
+        await self.game.command("tp %s %d %d %d" % (who, *at(x, y, z)))
+
+    async def do_player_sendTitle(self, *args):
+        who, (title, sub, fade_in, stay, fade_out) = self.who(args, 5)
+        await self.game.command("titleraw %s times %d %d %d" % (who, int(fade_in), int(stay), int(fade_out)))
+        if sub:
+            await self.game.command("titleraw %s subtitle %s" % (who, rawtext(decode_line(sub))))
+        await self.game.command("titleraw %s title %s" % (who, rawtext(decode_line(title))))
+
+    # talk and creatures
+
+    async def do_chat_post(self, *args):
+        await self.game.command("tellraw @a " + rawtext(",".join(args)))
+
+    async def get_events_chat_posts(self, *_):
+        chats, self.chats = self.chats, []
+        if chats:
+            await self.players()
+        ids = {n: i for i, n in self.names.items()}
+        return "|".join("%d,%s" % (ids.get(who, 0), " ".join(said.split())) for who, said in chats)
+
+    async def do_events_clear(self, *_):
+        self.chats = []
+
+    async def get_entity_getName(self, i):
+        return self.names[int(i)]
+
+    async def get_world_spawnEntity(self, x, y, z, kind):
+        if not re.fullmatch(r"[A-Za-z_]+", kind.strip()):
+            raise Refused("Bedrock needs a name like PIG, not " + kind)
+        await self.game.command("summon %s %d %d %d" % (kind.strip().lower(), *at(x, y, z)))
+        return -1               # Bedrock does not say which one it made
+
+
+async def self_test(game):
+    """What the prototype has to prove, run by saying "test" in chat."""
+    answers = []
+
+    async def reply(line):
+        answers.append(line)
+
+    session = Session(game, reply)
+
+    async def ask(line):
+        answers.clear()
+        await session.line(line)
+        await session.settle()
+        said = " / ".join(answers) or "ok"
+        log(line.partition("(")[0].ljust(22) + said)
+        return said
+
+    log("--- test ---")
+    place = await ask("player.getPos()")
+    if place.startswith("Fail"):
+        await ask("chat.post(pyncraft can talk to you but cannot see where you are.)")
+        return
+    x, y, z = at(*place.split(","))
+    y += 4                      # over their head, where there is usually nothing
+    if await ask("world.getBlock(%d,%d,%d)" % (x, y, z)) != "AIR":
+        await ask("chat.post(There is something above you. Stand in the open and say test again.)")
+        return
+    for line in ("player.getRotation()", "world.getPlayerIds()", "world.getHeight(%d,%d)" % (x, z),
+                 "world.setBlock(%d,%d,%d,GOLD_BLOCK)" % (x, y, z), "world.getBlock(%d,%d,%d)" % (x, y, z),
+                 "world.setBlock(%d,%d,%d,STOEN)" % (x, y, z), "player.sendTitle(It works%2C so far,,10,60,10)",
+                 "chat.post(Is there a gold block over your head? It goes away in 10 seconds.)"):
+        await ask(line)
+    await asyncio.sleep(10)
+    await ask("world.setBlock(%d,%d,%d,AIR)" % (x, y, z))
+    log("--- done ---")
+
+
+# ── the scripts' two ways in ─────────────────────────────────────────────────
+
+async def serve_python(game, reader, writer):
+    async def reply(line):
+        writer.write((line + "\n").encode("utf-8"))
+        await writer.drain()
+
+    session = Session(game, reply)
+    game.sessions.add(session)
+    try:
+        while line := await reader.readline():
+            await session.line(line.decode("utf-8", "replace").rstrip("\r\n"))
+        await session.settle()
+    except ConnectionError:
+        pass
+    finally:
+        game.sessions.discard(session)
+        writer.close()
+
+
+async def serve_scratch(game, reader, writer):
+    ws = await WebSocket.accept(reader, writer)
+    if ws is None:
+        writer.close()
+        return
+
+    async def reply(line):
+        await ws.send(line + "\n")
+
+    session = Session(game, reply)
+    game.sessions.add(session)
+    try:
+        while (text := await ws.receive()) is not None:
+            for line in text.split("\n"):
+                await session.line(line)
+        await session.settle()
+    except ConnectionError:
+        pass
+    finally:
+        game.sessions.discard(session)
+        writer.close()
+
+
+async def run(game_host=None, game_port=GAME_PORT, scratch_port=SCRATCH_PORT,
+              python_port=PYTHON_PORT, logfile=None):
+    """Start listening => (game, [servers])"""
+    game = Game(logfile)
+    return game, [
+        await asyncio.start_server(game.serve, game_host, game_port),
+        await asyncio.start_server(lambda r, w: serve_scratch(game, r, w), "127.0.0.1", scratch_port),
+        await asyncio.start_server(lambda r, w: serve_python(game, r, w), "127.0.0.1", python_port,
+                                   limit=1 << 20),
+    ]
+
+
+async def main():
+    parser = argparse.ArgumentParser(prog="python -m pyncraft.bedrock",
+                                     description="Program a Bedrock world with no server. Prototype.")
+    parser.add_argument("--this-computer-only", action="store_true",
+                        help="do not let a game on another device connect")
+    parser.add_argument("--log", help="write everything said to and by the game to this file")
+    options = parser.parse_args()
+    logfile = open(options.log, "a", encoding="utf-8") if options.log else None
+    _, servers = await run(THIS_COMPUTER if options.this_computer_only else None, logfile=logfile)
+    log("Ready. In a Bedrock world with cheats on, type:\n\n    /connect localhost:%d\n" % GAME_PORT)
+    await asyncio.gather(*[s.serve_forever() for s in servers])
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

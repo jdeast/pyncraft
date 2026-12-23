@@ -1,0 +1,238 @@
+"""The Bedrock bridge, against a pretend game.
+
+The pretend game answers the way Bedrock 1.26.71 did when tried by hand on
+Dec 23, 2026. A later version may not.
+"""
+import asyncio
+import base64
+import json
+import os
+import re
+import struct
+import threading
+
+import pytest
+
+from pyncraft import bedrock
+from pyncraft.connection import RequestError
+from pyncraft.minecraft import Minecraft
+
+
+class Client:
+    """A websocket client, which must mask what it sends."""
+
+    @classmethod
+    async def open(cls, port):
+        self = cls()
+        self.reader, self.writer = await asyncio.open_connection("127.0.0.1", port)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.writer.write(("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                           "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % key).encode())
+        assert b"101" in await self.reader.readuntil(b"\r\n\r\n")
+        return self
+
+    def send(self, text, split=False):
+        data = text.encode()
+        parts = [(1, data[:5], False), (0, data[5:], True)] if split else [(1, data, True)]
+        for kind, part, last in parts:
+            mask = os.urandom(4)
+            n = len(part)
+            size = bytes([0x80 | n]) if n < 126 else b"\xfe" + struct.pack(">H", n)
+            self.writer.write(bytes([(0x80 if last else 0) | kind]) + size + mask
+                              + bytes(b ^ mask[i % 4] for i, b in enumerate(part)))
+
+    async def receive(self):
+        _, size = await self.reader.readexactly(2)
+        if size == 126:
+            size, = struct.unpack(">H", await self.reader.readexactly(2))
+        return (await self.reader.readexactly(size)).decode()
+
+
+class PretendGame:
+    def __init__(self):
+        self.blocks, self.commands = {}, []
+
+    async def play(self, port):
+        self.ws = await Client.open(port)
+        while True:
+            message = json.loads(await self.ws.receive())
+            if message["header"]["messagePurpose"] != "commandRequest":
+                continue
+            line = message["body"]["commandLine"]
+            self.commands.append(line)
+            code, body = self.run(line.split(" "))
+            self.ws.send(json.dumps({"header": {"requestId": message["header"]["requestId"],
+                                                "messagePurpose": "commandResponse"},
+                                     "body": {"statusCode": code, **body}}), split=True)
+
+    def run(self, w):
+        if w[0] == "setblock":
+            if w[4] == "stoen":
+                return -1, {"statusMessage": 'Syntax error: Unexpected "stoen"'}
+            where = tuple(map(int, w[1:4]))
+            if self.blocks.get(where, "air") == w[4] or where[1] > 319:
+                return -2147352576, {"statusMessage": "The block couldn't be placed"}
+            self.blocks[where] = w[4]
+        if w[0] == "testforblock":
+            if int(w[2]) > 319:
+                return -1, {"statusMessage": "Cannot test for block outside of the world"}
+            if self.blocks.get(tuple(map(int, w[1:4])), "air") != w[4]:
+                return -2147352576, {"statusMessage": "The block at 1,2,3 is Block of Gold (expected: Air)."}
+        if w[0] == "querytarget":
+            return 0, {"details": json.dumps([{"position": {"x": 1.5, "y": 65.62, "z": -3.5}, "yRot": -90.0}])}
+        if w[0] == "list":
+            return 0, {"players": "alex, Steve the 2nd"}
+        if w[0] == "gettopsolidblock":
+            return 0, {"position": {"x": 0, "y": 63, "z": 0}}
+        return 0, {}
+
+    def say(self, who, text, kind="chat"):
+        self.ws.send(json.dumps({"header": {"messagePurpose": "event", "eventName": "PlayerMessage"},
+                                 "body": {"sender": who, "message": text, "type": kind}}))
+
+
+@pytest.fixture
+def bridge():
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+
+    def on_loop(coroutine):
+        return asyncio.run_coroutine_threadsafe(coroutine, loop).result(15)
+
+    async def start():
+        game, servers = await bedrock.run("127.0.0.1", 0, 0, 0)
+        pretend = PretendGame()
+        pretend.ports = [s.sockets[0].getsockname()[1] for s in servers]
+        task = asyncio.ensure_future(pretend.play(pretend.ports[0]))
+        while game.ws is None:
+            await asyncio.sleep(0.01)
+        return pretend, servers, task
+
+    pretend, servers, task = on_loop(start())
+    pretend.on_loop = on_loop
+    yield pretend
+
+    async def stop():
+        task.cancel()
+        for s in servers:
+            s.close()
+        await asyncio.sleep(0.1)
+    on_loop(stop())
+    loop.call_soon_threadsafe(loop.stop)
+
+
+def connect(bridge, player=""):
+    return Minecraft.create("127.0.0.1", bridge.ports[2], player)
+
+
+def test_pyncraft_works_as_it_is(bridge):
+    mc = connect(bridge)
+    pos = mc.player.getPos()
+    assert (pos.x, pos.y, pos.z) == (1.5, 64.0, -3.5)
+    assert float(mc.player.getRotation()) == 270
+    mc.setBlock(1, 2, 3, "GOLD_BLOCK")
+    assert mc.getBlock(1, 2, 3) == "GOLD_BLOCK"
+    assert mc.getBlock(9, 9, 9) == "AIR"
+    mc.postToChat('Hello, "you"')
+    assert mc.getHeight(0, 0) == 63
+    assert 'tellraw @a {"rawtext": [{"text": "Hello, \\"you\\""}]}' in bridge.commands
+
+
+def test_a_named_player(bridge):
+    mc = connect(bridge, "Steve the 2nd")
+    mc.player.setPos(1, 2, 3)
+    mc.player.getPos()
+    assert 'tp "Steve the 2nd" 1.000 2.000 3.000' in bridge.commands
+
+
+def test_a_failed_setter_is_not_the_next_answer(bridge, capsys):
+    mc = connect(bridge)
+    mc.setBlock(1, 2, 3, "STOEN")
+    assert mc.getHeight(0, 0) == 63
+    assert "stoen" in capsys.readouterr().err
+
+
+def test_what_bedrock_cannot_do_is_refused(bridge):
+    with pytest.raises(RequestError, match="not supported in Bedrock"):
+        connect(bridge).getContainer(1, 2, 3)
+
+
+def test_many_blocks_arrive_in_order(bridge):
+    mc = connect(bridge)
+    for i in range(500):
+        mc.setBlock(i, 0, 0, "STONE")
+    mc.getHeight(0, 0)
+    sent = [c for c in bridge.commands if c.startswith("setblock")]
+    assert sent == ["setblock %d 0 0 stone" % i for i in range(500)]
+
+
+def test_a_big_fill_is_cut_up_and_covers_everything_once():
+    pieces = list(bedrock.boxes(10, 0, -5, -60, 40, 5))
+    sizes = [(b[3] - b[0] + 1) * (b[4] - b[1] + 1) * (b[5] - b[2] + 1) for b in pieces]
+    assert sum(sizes) == 71 * 41 * 11
+    assert max(sizes) <= bedrock.MAX_FILL
+    with pytest.raises(bedrock.Refused):
+        list(bedrock.boxes(0, 0, 0, 1000, 1000, 1000))
+
+
+def test_chat_reaches_scratch(bridge):
+    async def scratch():
+        ws = await Client.open(bridge.ports[1])
+        ws.send("player.getPos()\n")
+        first = await ws.receive()
+        bridge.say("alex", "castle, please")
+        bridge.say("alex", "an echo", "tell")
+        await asyncio.sleep(0.1)
+        ws.send("events.chat.posts()\n")
+        return first, await ws.receive()
+
+    first, chat = bridge.on_loop(scratch())
+    assert re.fullmatch(r"1\.5,64\.0,-3\.5\n", first)
+    assert chat == "1,castle, please\n"
+
+
+def test_no_game_says_what_to_type():
+    async def go():
+        answers = []
+
+        async def reply(line):
+            answers.append(line)
+        await bedrock.Session(bedrock.Game(), reply).line("player.getPos()")
+        return answers
+    answer, = asyncio.run(go())
+    assert answer.startswith("Fail,player.getPos: no game is connected") and "/connect" in answer
+
+
+def test_an_encrypted_connection_is_turned_away_at_once(bridge):
+    async def go():
+        reader, writer = await asyncio.open_connection("127.0.0.1", bridge.ports[1])
+        writer.write(b"\x16\x03\x01\x02\x00")
+        return await asyncio.wait_for(reader.read(), 2)
+    assert bridge.on_loop(go()) == b""
+
+
+def test_a_block_that_is_there_already_is_not_a_failure(bridge, capsys):
+    mc = connect(bridge)
+    mc.setBlock(1, 2, 3, "GOLD_BLOCK")
+    mc.setBlock(1, 2, 3, "GOLD_BLOCK")
+    mc.getHeight(0, 0)
+    assert capsys.readouterr().err.count("Fail") == 0
+    mc.setBlock(1, 500, 3, "GOLD_BLOCK")
+    mc.getHeight(0, 0)
+    assert "couldn't be placed" in capsys.readouterr().err
+
+
+def test_reading_an_area_is_indexed_like_fruitjuice(bridge):
+    mc = connect(bridge)
+    mc.setBlock(1, 0, 2, "GOLD_BLOCK")
+    assert mc.getBlocks(0, 0, 0, 1, 1, 2) == [
+        [["AIR"] * 3, ["AIR", "AIR", "GOLD_BLOCK"]], [["AIR"] * 3, ["AIR"] * 3]]
+    with pytest.raises(RequestError, match="at once"):
+        mc.getBlocks(0, 0, 0, 99, 99, 99)
+
+
+@pytest.mark.parametrize("shown, name", [
+    ("Block of Raw Gold", "RAW_GOLD_BLOCK"), ("Jack o'Lantern", "JACK_O_LANTERN"),
+    ("Monster Spawner", "SPAWNER"), ("Oak Stairs", "OAK_STAIRS")])
+def test_names_as_the_game_shows_them(shown, name):
+    assert bedrock.shown_name(shown) == name
