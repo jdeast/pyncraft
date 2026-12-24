@@ -79,7 +79,7 @@
             if (!r.ok) throw new Error("The example is missing.");
             vm.stopAll();
             await vm.loadProject(await r.arrayBuffer());
-            bringTo({x0: here[0] + 30, y0: here[1], z0: here[2]});
+            bringTo({x0: Math.floor(here[0]) + 30, y0: Math.floor(here[1]), z0: Math.floor(here[2])});
             changed = true;
         } catch (e) { window.alert("Could not open the example. " + (e && e.message || e)); }
     }
