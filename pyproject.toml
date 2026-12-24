@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyncraft"
-version = "0.3.4"
+version = "0.3.5"
 description = "Control Minecraft from Python, via the FruitJuice server plugin"
 readme = "README.md"
 # No license field: setuptools already emits License-File and ships the

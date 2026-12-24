@@ -6,7 +6,7 @@ with FruitJuice, and the bytes it accepts back.
 import pytest
 
 from pyncraft.connection import Connection, ConnectionClosed, RequestError
-from pyncraft.minecraft import Minecraft
+from pyncraft.minecraft import CmdEntity, Minecraft
 from pyncraft.vec3 import Vec3
 
 
@@ -386,6 +386,56 @@ def test_an_image_file_is_stretched_to_fit_and_see_through_parts_are_white(conn,
     mc.conn = Recorder()
     mc.setPicture(0, 70, 0, "NORTH", file)
     assert pictures(mc.conn)[(0, 70, 0, "NORTH")] == b"\xff" * 49152
+
+
+# ── creatures, frames, books, places, mood ───────────────────────────────────
+
+def test_a_creature_can_be_named_and_told_to_stay(conn):
+    mc = world_with(conn, ["41"])
+    mc.entity = CmdEntity(mc.conn)
+    sent = []
+    send = mc.conn.send
+    mc.conn.send = lambda f, *data: (sent.append((f, data)), send(f, *data))
+    assert mc.spawnEntity(1.5, 64, 2.5, "COD", name="Gill, the cod", stay=True) == 41
+    assert sent[-2:] == [(b"entity.setName", (41, "Gill%2C the cod")), (b"entity.setStay", (41, "true"))]
+
+
+def test_the_old_way_to_spawn_sends_one_command(conn):
+    mc = world_with(conn, ["7"])
+    mc.spawnEntity(1, 2, 3, "PIG")
+    assert last_sent(mc.conn) == "world.spawnEntity(1,2,3,PIG)"
+
+
+def test_frames(conn):
+    mc = world_with(conn, ["5,1,70,-3,SOUTH,FILLED_MAP,true|6,2,70,-3,SOUTH,AIR,false", ""])
+    full, empty = mc.getFrames(0, 60, -5, 5, 80, 5)
+    assert full[:4] == (5, "FILLED_MAP", "SOUTH", True) and (full[4].x, full[4].z) == (1, -3)
+    assert empty[1] == "AIR" and empty[3] is False
+    assert mc.getFrames(0, 60, -5, 5, 80, 5) == []
+
+
+def test_a_book_comes_back_as_it_was_written(conn):
+    mc = world_with(conn, ["Tides%2C mostly,Me,One%0A100%25,"])
+    assert mc.getBook(1, 2, 3) == ("Tides, mostly", "Me", ["One\n100%", ""])
+    assert last_sent(mc.conn) == "world.getBook(1,2,3,0)"
+
+
+def test_keeping_one_place_awake_needs_one_corner(conn):
+    mc = world_with(conn)
+    mc.keepAwake(100, -20)
+    assert last_sent(mc.conn) == "world.keepAwake(100,-20,100,-20)"
+
+
+def test_time_weather_sound_and_particles(conn):
+    mc = world_with(conn)
+    mc.setTime("night")
+    assert last_sent(mc.conn) == "world.setTime(night)"
+    mc.setWeather("rain", 30)
+    assert last_sent(mc.conn) == "world.setWeather(rain,30)"
+    mc.playSound(1.5, 2, 3, "block.bell.use", pitch=0.5)
+    assert last_sent(mc.conn) == "world.playSound(1.5,2,3,block.bell.use,1,0.5)"
+    mc.spawnParticle(1, 2, 3, "HEART")
+    assert last_sent(mc.conn) == "world.spawnParticle(1,2,3,HEART,20,0.5)"
 
 
 # ── reading back what is there ───────────────────────────────────────────────
