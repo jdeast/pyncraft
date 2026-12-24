@@ -47,11 +47,12 @@ export const PYNCRAFT = new URL("./pyncraft.zip", import.meta.url).href;
 
 
 class Checkout:
-    """FruitJuice's docs folder, on this computer or from GitHub."""
+    """FruitJuice's docs folder and Scratch examples, on this computer or from GitHub."""
 
     def __init__(self, folder):
         if folder:
             self.read = lambda name: (folder / "docs" / name).read_bytes()
+            self.example = lambda name: (folder / "scratch/examples" / name).read_bytes()
             self.names = [f.relative_to(folder / "docs").as_posix() for f in (folder / "docs").rglob("*") if f.is_file()]
             return
         kept = CACHE / (FRUITJUICE + ".zip")
@@ -61,10 +62,19 @@ class Checkout:
         pack = zipfile.ZipFile(kept)
         top = pack.namelist()[0].split("/")[0] + "/docs/"
         self.read = lambda name: pack.read(top + name)
+        self.example = lambda name: pack.read(top.replace("/docs/", "/scratch/examples/") + name)
         self.names = [n[len(top):] for n in pack.namelist() if n.startswith(top) and not n.endswith("/")]
 
 
+# The ones made only of what Bedrock can do. scratch-app.js lists them too.
+EXAMPLES = ["Hello world", "stone path", "rainbows", "rainbow_tower", "spiral", "spiral turtle",
+            "build_island", "build_rectangular_multistory_house", "3d wave"]
+
+
 def add_scratch(docs):
+    (WEB / "scratch/examples").mkdir(parents=True)
+    for name in EXAMPLES:
+        (WEB / "scratch/examples" / (name + ".sb3")).write_bytes(docs.example(name + ".sb3"))
     for name in docs.names:
         # The rest of the pictures are for the tutorials and libraries, 60 MB of them.
         if name in ("lib.min.js", "chunks/gui.js", "scratch.js", "static/scratch.png") or \

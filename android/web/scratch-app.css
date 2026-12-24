@@ -6,12 +6,13 @@ body:not(.stage) [class*="gui_stage-and-target-wrapper"] { display: none !import
 /* Room for the app's own bar. */
 [class*="menu-bar_scratch-logo"], [aria-label="Tutorials"], [class*="menu-bar_divider"] { display: none !important; }
 #pyncraft { position: fixed; top: 0; right: 0; height: 3rem; z-index: 492; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: hsla(260, 100%, 70%, 1); font: 15px system-ui, sans-serif; }
-#pyncraft button { font: inherit; min-height: 36px; padding: 2px 10px; border: 0; border-radius: 6px; background: #fff; color: #1d241b; }
+#pyncraft button { font: inherit; min-height: 36px; padding: 2px 9px; border: 0; border-radius: 6px; background: #fff; color: #1d241b; }
 #pyncraft .run { background: #2f7a2b; color: #fff; font-weight: 600; }
 #pyncraft .stop { background: #b3372b; color: #fff; font-weight: 600; }
 #pyncraft .link::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: #d98a1f; }
 #pyncraft .link.on::before { background: #2f9a2b; }
-#pyncraft-help { position: fixed; top: 3.5rem; right: 8px; left: 8px; max-width: 640px; margin-left: auto; z-index: 493; padding: 10px 18px 14px; background: #fdf8e4; color: #1d241b; border: 1px solid #cbd3c5; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); font: 16px/1.45 system-ui, sans-serif; }
-#pyncraft-help[hidden] { display: none; }
-#pyncraft-help h2 { font-size: 1.1em; margin: 6px 0; } #pyncraft-help ol { margin: 0; padding-left: 1.4em; list-style: decimal; } #pyncraft-help li { margin: 5px 0; }
-#pyncraft-help button { font: inherit; min-height: 36px; padding: 2px 12px; }
+.pyncraft-card { position: fixed; top: 3.5rem; right: 8px; left: 8px; max-width: 640px; margin-left: auto; z-index: 493; padding: 10px 18px 14px; background: #fdf8e4; color: #1d241b; border: 1px solid #cbd3c5; border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); font: 16px/1.45 system-ui, sans-serif; }
+.pyncraft-card[hidden] { display: none; }
+.pyncraft-card h2 { font-size: 1.1em; margin: 6px 0; } .pyncraft-card ol { margin: 0; padding-left: 1.4em; list-style: decimal; } .pyncraft-card li { margin: 5px 0; }
+.pyncraft-card button { font: inherit; min-height: 36px; padding: 2px 12px; }
+.pyncraft-card > button { margin: 4px 6px 4px 0; }

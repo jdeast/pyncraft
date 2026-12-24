@@ -25,6 +25,7 @@
     bar.id = "pyncraft";
     const link = make("button", "link", "Minecraft", function () { help.hidden = !help.hidden; });
     bar.append(link, make("button", "run", "Run", run), make("button", "stop", "Stop", stop),
+        make("button", "", "Examples", function () { examples.hidden = !examples.hidden; help.hidden = true; }),
         make("button", "", "Stage", function () {
             document.body.classList.toggle("stage");
             window.dispatchEvent(new Event("resize"));      // the blocks measure themselves again
@@ -37,7 +38,9 @@
         }));
 
     const help = make("section", "", "");
-    help.id = "pyncraft-help";
+    help.className = "pyncraft-card";
+    const examples = make("section", "pyncraft-card", "");
+    examples.hidden = true;
     help.innerHTML = '<h2>Connect Minecraft</h2>' +
         '<p class="encrypted" hidden><strong>Minecraft asked for an encrypted connection.</strong> In its Settings, turn off Require Encrypted Websockets, then type the command again.</p>' +
         '<ol><li>Put this app and Minecraft side by side (split screen). Switching away from Minecraft disconnects it.</li>' +
@@ -48,7 +51,53 @@
         '<button class="close">Close</button>';
     help.querySelector(".copy").onclick = function () { tell("copy"); this.textContent = "Copied"; };
     help.querySelector(".close").onclick = function () { help.hidden = true; };
-    document.body.append(bar, help);
+    document.body.append(bar, help, examples);
+
+    // ---- examples ----
+
+    const EXAMPLES = {
+        "Hello world": "Hello world", "Stone path": "stone path", "Rainbows": "rainbows", "Rainbow tower": "rainbow_tower",
+        "Spiral": "spiral", "Spiral with the turtle": "spiral turtle", "Island": "build_island",
+        "House": "build_rectangular_multistory_house", "3D wave (very big)": "3d wave",
+    };
+    examples.append(make("h2", "", "Examples"),
+        make("p", "", "Stand in the open, in Creative, and then choose one. It will build beside you when you press Run, and some lift you up to watch."));
+    for (const name of Object.keys(EXAMPLES)) examples.append(make("button", "", name, function () { openExample(EXAMPLES[name]); }));
+    examples.append(make("p", "", ""), make("button", "close", "Close", function () { examples.hidden = true; }));
+
+    async function openExample(file) {
+        const vm = window.vm;
+        if (!connected) { window.alert("Connect Minecraft first, so that the example can be put where you are."); examples.hidden = true; help.hidden = false; return; }
+        const mine = vm.runtime.targets.some(function (t) { return Object.keys(t.blocks._blocks).length > 0; });
+        if (mine && !window.confirm("Replace the project you have open? Save it first, under File, if you want to keep it.")) return;
+        examples.hidden = true;
+        try {
+            const here = String(await minecraft("getPlayerVector", {mode: 1})).split(",").map(Number);
+            if (here.length !== 3 || here.some(isNaN)) throw new Error("Minecraft did not say where you are.");
+            const r = await fetch("examples/" + encodeURIComponent(file) + ".sb3");
+            if (!r.ok) throw new Error("The example is missing.");
+            vm.stopAll();
+            await vm.loadProject(await r.arrayBuffer());
+            bringTo({x0: here[0] + 30, y0: here[1], z0: here[2]});
+            changed = true;
+        } catch (e) { window.alert("Could not open the example. " + (e && e.message || e)); }
+    }
+
+    // The examples were made for a flat world, where the ground is at -60, and for
+    // places of their own. Elsewhere that is inside solid rock, and they take the
+    // player along. They all say where in x0, y0 and z0.
+    function bringTo(place) {
+        for (const t of window.vm.runtime.targets) {
+            const blocks = t.blocks._blocks;
+            for (const b of Object.values(blocks)) {
+                if (b.opcode !== "data_setvariableto" || !(b.fields.VARIABLE.value in place)) continue;
+                const text = blocks[b.inputs.VALUE.block].fields.TEXT;
+                if (text && !isNaN(text.value)) text.value = String(place[b.fields.VARIABLE.value]);
+            }
+            t.blocks.resetCache();
+        }
+        window.vm.refreshWorkspace();
+    }
 
     // ---- saving ----
 
