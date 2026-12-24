@@ -1,0 +1,5 @@
+.gradle/
+build/
+local.properties
+.downloads/
+app/src/main/assets/web/

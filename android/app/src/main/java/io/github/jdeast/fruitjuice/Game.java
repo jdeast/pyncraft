@@ -1,0 +1,131 @@
+package io.github.jdeast.fruitjuice;
+
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Whichever Bedrock game is connected, if one is. */
+final class Game {
+    /** Bedrock refuses more than 100 commands waiting at once. */
+    static final int MAX_WAITING = 60;
+    static final int TIMEOUT = 10;
+    /** /querytarget gives the height of a player's eyes, not of their feet. */
+    static final double EYE_HEIGHT = 1.62;
+
+    interface Listener {
+        void connected(boolean yes);
+        /** The game insists on encryption, which this does not have. */
+        void encrypted();
+        void chat(String who, String said);
+    }
+
+    /** Reported to the script as a Fail line. */
+    static final class Refused extends Exception {
+        private static final long serialVersionUID = 1;
+        Refused(String why) { super(why); }
+    }
+
+    /** Block => which of its Blocks.ways worked. */
+    final Map<String, Integer> ways = new ConcurrentHashMap<>();
+    final Set<Session> sessions = ConcurrentHashMap.newKeySet();
+    final ScheduledExecutorService clock = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "timeouts");
+        t.setDaemon(true);
+        return t;
+    });
+    private final Map<String, CompletableFuture<Map<String, Object>>> waiting = new ConcurrentHashMap<>();
+    private final Semaphore room = new Semaphore(MAX_WAITING, true);
+    private final Listener listener;
+    private volatile WebSocket ws;
+
+    Game(Listener listener) { this.listener = listener; }
+
+    boolean connected() { return ws != null; }
+
+    /**
+     * Runs one command. The future holds the body of the reply, or fails with Refused. Commands go
+     * out in the order they are asked for. This waits for room, so never call it from the thread
+     * that brings the replies.
+     */
+    CompletableFuture<Map<String, Object>> command(String line) {
+        try { room.acquire(); } catch (InterruptedException e) { return failed(new Refused("stopped")); }
+        WebSocket game = ws;
+        if (game == null) {
+            room.release();
+            return failed(new Refused("no game is connected. In Minecraft, type /connect localhost:" + Bridge.GAME_PORT));
+        }
+        String id = UUID.randomUUID().toString();
+        CompletableFuture<Map<String, Object>> reply = new CompletableFuture<>(), answer = new CompletableFuture<>();
+        waiting.put(id, reply);
+        ScheduledFuture<?> late = clock.schedule(() -> reply.completeExceptionally(new Refused("Minecraft did not answer /" + line)), TIMEOUT, TimeUnit.SECONDS);
+        reply.whenComplete((body, e) -> {
+            waiting.remove(id);
+            late.cancel(false);
+            room.release();
+            if (e != null) answer.completeExceptionally(e);
+            else if (!Long.valueOf(0).equals(body.getOrDefault("statusCode", 0L))) {
+                Object why = body.get("statusMessage");
+                answer.completeExceptionally(new Refused(why == null || why.equals("") ? "Minecraft refused /" + line : why.toString()));
+            } else answer.complete(body);
+        });
+        try {
+            send(game, "commandRequest", id, "{\"version\": 1, \"commandLine\": " + Json.quote(line) + ", \"origin\": {\"type\": \"player\"}}");
+        } catch (IOException e) { reply.completeExceptionally(new Refused("the game has disconnected")); }
+        // It may have gone between the look above and the put.
+        if (ws != game) reply.completeExceptionally(new Refused("the game has disconnected"));
+        return answer;
+    }
+
+    static <T> CompletableFuture<T> failed(Throwable e) {
+        CompletableFuture<T> f = new CompletableFuture<>();
+        f.completeExceptionally(e);
+        return f;
+    }
+
+    private static void send(WebSocket ws, String purpose, String id, String body) throws IOException {
+        ws.send("{\"header\": {\"version\": 1, \"requestId\": \"" + id + "\", \"messagePurpose\": \"" + purpose
+                + "\", \"messageType\": \"commandRequest\"}, \"body\": " + body + "}");
+    }
+
+    /** Talks to the game until it goes. */
+    void serve(WebSocket mine) throws IOException {
+        synchronized (this) {
+            if (ws != null) return;         // one at a time
+            ws = mine;
+        }
+        listener.connected(true);
+        try {
+            send(mine, "subscribe", UUID.randomUUID().toString(), "{\"eventName\": \"PlayerMessage\"}");
+            for (String text; (text = mine.receive()) != null; ) {
+                try { received(Json.map(Json.parse(text))); } catch (IllegalArgumentException e) { /* not for us */ }
+            }
+        } finally {
+            ws = null;
+            mine.close();
+            for (CompletableFuture<Map<String, Object>> f : waiting.values()) f.completeExceptionally(new Refused("the game has disconnected"));
+            listener.connected(false);
+        }
+    }
+
+    void close() { WebSocket w = ws; if (w != null) w.close(); }
+
+    private void received(Map<String, Object> message) {
+        Map<String, Object> header = Json.map(message.get("header")), body = Json.map(message.get("body"));
+        if (String.valueOf(body.get("statusMessage")).contains("Encrypted session required")) {
+            listener.encrypted();
+            close();        // sending more after this seems to be what crashed Minecraft
+            return;
+        }
+        Object id = header.get("requestId");
+        CompletableFuture<Map<String, Object>> reply = id == null ? null : waiting.get(id.toString());
+        if (reply != null) { reply.complete(body); return; }
+        // The name and the fields have both moved between versions.
+        Object event = header.get("eventName") != null ? header.get("eventName") : body.get("eventName");
+        if (!"PlayerMessage".equals(event)) return;
+        Map<String, Object> old = Json.map(body.get("properties"));
+        Object said = body.getOrDefault("message", old.get("Message")), who = body.getOrDefault("sender", old.get("Sender"));
+        if (said == null || !"chat".equals(body.getOrDefault("type", old.getOrDefault("MessageType", "chat")))) return;
+        for (Session s : sessions) s.chats.add(new String[]{String.valueOf(who), said.toString()});
+        listener.chat(String.valueOf(who), said.toString());
+    }
+}
