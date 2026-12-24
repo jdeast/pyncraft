@@ -111,6 +111,35 @@ class CmdEntity(CmdPositioner):
         """
         return int(self.conn.sendReceive(b"entity.remove", ID))
 
+    def setName(self, ID, name:str) -> None:
+        """Put a name above a creature (id,name). An empty name takes it away."""
+        self.conn.send(b"entity.setName", ID, encode_line(name))
+
+    def setStay(self, ID, stay:bool=True) -> None:
+        """Keep a creature from vanishing when nobody is near, as fish and monsters do"""
+        self.conn.send(b"entity.setStay", ID, "true" if stay else "false")
+
+    def setStill(self, ID, still:bool=True) -> None:
+        """Make a creature stand where it is, like a statue"""
+        self.conn.send(b"entity.setStill", ID, "true" if still else "false")
+
+    def setBaby(self, ID, baby:bool=True) -> None:
+        """Make an animal or villager young, or with False grown up"""
+        self.conn.send(b"entity.setBaby", ID, "true" if baby else "false")
+
+    def setProfession(self, ID, profession:str, level:int=2) -> None:
+        """Give a villager a job (id,"FARMER",[level 1 to 5])"""
+        self.conn.send(b"entity.setProfession", ID, profession, level)
+
+    def setItem(self, ID, where:str, item:str, amount:int=1) -> None:
+        """Give a creature or player something to hold or wear (id,where,item)
+
+        where is HAND, OFF_HAND, HEAD, CHEST, LEGS or FEET, for example
+        setItem(id, "HEAD", "DIAMOND_HELMET"). A player keeps what was there
+        before. With the id of an item frame it fills the frame.
+        """
+        self.conn.send(b"entity.setItem", ID, where, item, amount)
+
 
 class CmdPlayer(CmdPositioner):
     """Methods for the host player"""
@@ -791,9 +820,98 @@ class Minecraft:
                 found.append((int(id_), type_, Vec3(float(x), float(y), float(z))))
         return found
 
-    def spawnEntity(self, x:int, y:int, z:int, entityID:int) -> int:
-        """Spawn entity (x,y,z,id,[data])"""
-        return int(self.conn.sendReceive(b"world.spawnEntity", x, y, z, entityID))
+    def spawnEntity(self, x:float, y:float, z:float, entityID, name:str="", stay:bool=False) -> int:
+        """Make a creature or thing appear (x,y,z,"PIG",[name,stay]) => id:int
+
+        With whole numbers it appears at the corner of the block, and with a
+        fraction exactly there: 10.5, 64, 10.5 is the middle (FruitJuice 0.5.10).
+        name floats above it. stay=True keeps it from vanishing when nobody is
+        near. More can be set with the id: see mc.entity.setItem, setProfession,
+        setBaby and setStill.
+        """
+        ID = int(self.conn.sendReceive(b"world.spawnEntity", x, y, z, entityID))
+        if name:
+            self.entity.setName(ID, name)
+        if stay:
+            self.entity.setStay(ID)
+        return ID
+
+    def getFrames(self, x1:int, y1:int, z1:int, x2:int, y2:int, z2:int) -> list:
+        """The item frames in a region => [(id, item, facing, locked, Vec3)]
+
+        item is "AIR" for an empty frame. mc.entity.setItem fills one. Needs
+        FruitJuice 0.5.10.
+        """
+        found = []
+        for entry in self.conn.sendReceive(b"world.getFrames", x1, y1, z1, x2, y2, z2).split("|"):
+            if entry:
+                ID, x, y, z, facing, item, locked = entry.split(",")
+                found.append((int(ID), item, facing, locked == "true", Vec3(int(x), int(y), int(z))))
+        return found
+
+    def getBook(self, x:int, y:int, z:int, slot:int=0) -> tuple:
+        """Read a book in a container or on a lectern (x,y,z,[slot]) => (title, author, [page, page...])
+
+        Needs FruitJuice 0.5.10.
+        """
+        text = [unquote(t) for t in self.conn.sendReceive(b"world.getBook", x, y, z, slot).split(",")]
+        return text[0], text[1], text[2:]
+
+    def keepAwake(self, x1:int, z1:int, x2:int=None, z2:int=None) -> None:
+        """Keep a place running with no player near (x1,z1,[x2,z2])
+
+        Redstone, hoppers, carts and creatures normally stop when everybody has
+        left. This keeps the ground between two corners going until the program
+        ends or calls letSleep(). At most 128 by 128 blocks. Needs FruitJuice
+        0.5.10.
+        """
+        self.conn.send(b"world.keepAwake", x1, z1, x1 if x2 is None else x2, z1 if z2 is None else z2)
+
+    def letSleep(self) -> None:
+        """End keepAwake"""
+        self.conn.send(b"world.letSleep")
+
+    def settle(self, x1:int, y1:int, z1:int, x2:int, y2:int, z2:int) -> int:
+        """Let a region settle as if it had been built by hand => blocks touched
+
+        setBlock does not tell the blocks around it. After this, fences and
+        panes join, stairs turn corners, and water and sand move. Whatever
+        cannot stay, such as a torch with nothing behind it, falls off. Water
+        and sand move only where a player is near or keepAwake is on. At most
+        131072 blocks at a time. Needs FruitJuice 0.5.10.
+        """
+        return int(self.conn.sendReceive(b"world.settle", x1, y1, z1, x2, y2, z2))
+
+    def setTime(self, time) -> None:
+        """Set the time of day: "sunrise", "morning", "day", "noon", "sunset", "night", "midnight" or 0 to 24000
+
+        Needs FruitJuice 0.5.10.
+        """
+        self.conn.send(b"world.setTime", time)
+
+    def getTime(self) -> int:
+        """The time of day => 0 (morning) to 23999"""
+        return int(self.conn.sendReceive(b"world.getTime"))
+
+    def setWeather(self, kind:str, seconds:float=600) -> None:
+        """Set the weather ("clear", "rain" or "thunder", [seconds]). Needs FruitJuice 0.5.10."""
+        self.conn.send(b"world.setWeather", kind, seconds)
+
+    def playSound(self, x:float, y:float, z:float, sound:str, volume:float=1, pitch:float=1) -> None:
+        """Play a sound somewhere (x,y,z,sound,[volume,pitch])
+
+        For example "block.bell.use" or "entity.cat.ambient": the names are
+        those of the game's own /playsound. pitch is 0.5 (low) to 2 (high).
+        Needs FruitJuice 0.5.10.
+        """
+        self.conn.send(b"world.playSound", x, y, z, sound, volume, pitch)
+
+    def spawnParticle(self, x:float, y:float, z:float, particle:str, count:int=20, spread:float=0.5) -> None:
+        """Show particles (x,y,z,"HEART",[count,spread in blocks]): HEART, FLAME, NOTE, CLOUD...
+
+        Needs FruitJuice 0.5.10.
+        """
+        self.conn.send(b"world.spawnParticle", x, y, z, particle, count, spread)
     
     def createExplosion(self, x:int, y:int, z:int, power:int=4) -> None:
         self.conn.send(b"world.createExplosion", x, y, z, power)
