@@ -2,13 +2,19 @@
 
 The pretend game answers the way Bedrock 1.26.71 did when tried by hand on
 Dec 23, 2026. A later version may not.
+
+The Android app has the same bridge in Java. Where a JDK is found, the tests
+that go through the `bridge` fixture are run against that one as well.
 """
 import asyncio
 import base64
 import json
 import os
+import pathlib
 import re
+import shutil
 import struct
+import subprocess
 import threading
 
 import pytest
@@ -50,13 +56,14 @@ class Client:
 
 class PretendGame:
     def __init__(self):
-        self.blocks, self.commands = {}, []
+        self.blocks, self.commands, self.subscribed = {}, [], False
 
     async def play(self, port):
         self.ws = await Client.open(port)
         while True:
             message = json.loads(await self.ws.receive())
             if message["header"]["messagePurpose"] != "commandRequest":
+                self.subscribed = True
                 continue
             line = message["body"]["commandLine"]
             self.commands.append(line)
@@ -94,8 +101,28 @@ class PretendGame:
                                  "body": {"sender": who, "message": text, "type": kind}}))
 
 
-@pytest.fixture
-def bridge():
+@pytest.fixture(scope="session")
+def java_bridge(tmp_path_factory):
+    """The command that starts the app's bridge, compiled."""
+    home = os.environ.get("JAVA_HOME")
+    javac, java = (shutil.which(name, path=os.path.join(home, "bin") if home else None) for name in ("javac", "java"))
+    if not (javac and java):
+        pytest.skip("no JDK")
+    android = pathlib.Path(__file__).parent.parent / "android"
+    source = android / "app/src/main/java/io/github/jdeast/fruitjuice"
+    files = [source / (name + ".java") for name in ("Json", "WebSocket", "Game", "Blocks", "Session", "Bridge")]
+    out = tmp_path_factory.mktemp("classes")
+    subprocess.run([javac, "--release", "11", "-encoding", "UTF-8", "-d", str(out), *map(str, files),
+                    str(android / "desktop/BridgeMain.java")], check=True)
+    return [java, "-cp", str(out), "io.github.jdeast.fruitjuice.BridgeMain"]
+
+
+@pytest.fixture(params=["python", "java"])
+def bridge(request):
+    program = None
+    if request.param == "java":
+        program = subprocess.Popen(request.getfixturevalue("java_bridge"), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        ports = [int(p) for p in program.stdout.readline().split()]
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
 
@@ -103,11 +130,14 @@ def bridge():
         return asyncio.run_coroutine_threadsafe(coroutine, loop).result(15)
 
     async def start():
-        game, servers = await bedrock.run("127.0.0.1", 0, 0, 0)
         pretend = PretendGame()
-        pretend.ports = [s.sockets[0].getsockname()[1] for s in servers]
+        if program is None:
+            game, servers = await bedrock.run("127.0.0.1", 0, 0, 0)
+            pretend.ports = [s.sockets[0].getsockname()[1] for s in servers]
+        else:
+            servers, pretend.ports = [], ports
         task = asyncio.ensure_future(pretend.play(pretend.ports[0]))
-        while game.ws is None:
+        while not pretend.subscribed:
             await asyncio.sleep(0.01)
         return pretend, servers, task
 
@@ -121,6 +151,8 @@ def bridge():
             s.close()
         await asyncio.sleep(0.1)
     on_loop(stop())
+    if program is not None:
+        program.communicate(timeout=10)
     loop.call_soon_threadsafe(loop.stop)
 
 
