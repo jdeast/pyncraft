@@ -166,6 +166,7 @@ class Game:
         self.waiting = {}
         self.room = asyncio.Semaphore(MAX_WAITING)
         self.sessions = set()
+        self.ways = {}          # block => which of its facings() worked
         self.logfile = logfile
 
     def note(self, way, text):
@@ -267,12 +268,61 @@ class Game:
 
 def block_name(name):
     """STONE => stone, BRICKS => brick_block"""
-    if "[" in name:
-        raise Refused("block states, as in %s, do not work in Bedrock yet" % name)
     name = name.strip().upper()
     if not re.fullmatch(r"[A-Z0-9_]+", name):
         raise Refused("there is no block called " + name)
     return JAVA_TO_BEDROCK.get(name, name.lower())
+
+
+STAIR_WAYS = {"EAST": 0, "WEST": 1, "SOUTH": 2, "NORTH": 3}
+WAYS = {"DOWN": 0, "UP": 1, "NORTH": 2, "SOUTH": 3, "WEST": 4, "EAST": 5}
+BED_WAYS = {"SOUTH": 0, "WEST": 1, "NORTH": 2, "EAST": 3}
+
+
+def facings(name, facing):
+    """The ways Bedrock might write this facing for this block, likeliest first.
+
+    It has a different one for each family of blocks, and has moved blocks from
+    one to another between versions. The wrong one is refused, so they can be
+    tried in turn.
+    """
+    facing = facing.strip().upper()
+    if facing not in WAYS:
+        raise Refused("a block can face NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing)
+    if name.endswith("stairs") or name.endswith("trapdoor"):
+        if facing not in STAIR_WAYS:
+            raise Refused("%s cannot face %s" % (name, facing))
+        return [('"weirdo_direction"=%d' if name.endswith("stairs") else '"direction"=%d') % STAIR_WAYS[facing]]
+    flat = facing in STAIR_WAYS
+    axis = "y" if not flat else "z" if facing in ("NORTH", "SOUTH") else "x"
+    return ((['"minecraft:cardinal_direction"="%s"' % facing.lower()] if flat else [])
+            + ['"facing_direction"=%d' % WAYS[facing], '"minecraft:facing_direction"="%s"' % facing.lower()]
+            + (['"direction"=%d' % BED_WAYS[facing]] if flat else [])
+            + ['"pillar_axis"="%s"' % axis])
+
+
+def bedrock_block(block, facing=None):
+    """OAK_STAIRS[half=top], NORTH => (oak_stairs, the states to try in turn)"""
+    m = re.fullmatch(r"\s*(\w+)\s*(?:\[(.*)\])?\s*", block)
+    if m is None:
+        raise Refused("there is no block called " + block.strip())
+    name, fixed = block_name(m.group(1)), []
+    for state in filter(None, (m.group(2) or "").split(";")):
+        key, _, value = (w.strip().lower() for w in state.partition("="))
+        if key == "facing":
+            facing = value
+        elif key == "axis" and value in ("x", "y", "z"):
+            fixed.append('"pillar_axis"="%s"' % value)
+        elif key == "half" and value in ("top", "bottom") and not name.endswith("_slab"):
+            fixed.append('"upside_down_bit"=%s' % ("true" if value == "top" else "false"))
+        elif key == "type" and value in ("top", "bottom") and name.endswith("_slab"):
+            fixed.append('"minecraft:vertical_half"="%s"' % value)
+        elif key in ("open", "persistent") and value in ("true", "false"):
+            fixed.append('"%s_bit"=%s' % (key, value))
+        else:
+            raise Refused("the state %s does not work in Bedrock" % state)
+    ways = [[w] for w in facings(name, facing)] if facing else [[]]
+    return name, ["[%s]" % ",".join(fixed + w) if fixed + w else "" for w in ways]
 
 
 def quoted(text):
@@ -337,6 +387,13 @@ class Session:
         name, args = m.group(1), m.group(2).split(",") if m.group(2) else []
         method = name.replace(".", "_")
         setter = getattr(self, "do_" + method, None)
+        if name == "player.setPlayer":
+            # What follows is about this player, so it has to wait.
+            await self.settle()
+            failure = await self._answer(name, setter, args, False)
+            if failure is not None:
+                await self.reply(failure)
+            return
         getter = getattr(self, "get_" + method, None)
         if setter is not None:
             # Not waited for: one at a time, a wall would take minutes. The game
@@ -369,29 +426,36 @@ class Session:
     # blocks
 
     async def do_world_setBlock(self, x, y, z, block, facing=None, face=None):
-        if facing or face:
-            raise Refused("a facing does not work in Bedrock yet")
-        name = block_name(block)
-        await self.place("setblock %d %d %d %s" % (*at(x, y, z), name), at(x, y, z), name)
+        if face:
+            raise Refused("choosing which face to attach to does not work in Bedrock")
+        await self.place("setblock %d %d %d" % at(x, y, z), at(x, y, z), *bedrock_block(block, facing))
 
     async def do_world_setBlocks(self, x1, y1, z1, x2, y2, z2, block):
-        name = block_name(block)
-        await asyncio.gather(*[self.place("fill %d %d %d %d %d %d %s" % (*b, name), b[:3], name)
+        name, ways = bedrock_block(block)
+        await asyncio.gather(*[self.place("fill %d %d %d %d %d %d" % b, b[:3], name, ways)
                                for b in boxes(*at(x1, y1, z1), *at(x2, y2, z2))])
 
-    async def place(self, command, where, name):
+    async def place(self, command, where, name, ways):
         """Bedrock calls it a failure when the block is there already. That is
         what the script wanted, so look before passing the failure on."""
-        try:
-            await self.game.command(command)
-        except Refused:
+        known = self.game.ways.get(name, 0) if len(ways) > 1 else 0
+        order = [known] + [i for i in range(len(ways)) if i != known] if known < len(ways) else range(len(ways))
+        for i in order:
+            block = " ".join(filter(None, (name, ways[i])))
             try:
-                await self.game.command("testforblock %d %d %d %s" % (*where, name))
-            except Refused:
-                pass
-            else:
-                return
-            raise
+                await self.game.command("%s %s" % (command, block))
+            except Refused as e:
+                # Anything but these two is about how the block was written.
+                if len(ways) > 1 and not re.search("placed|outside", str(e)):
+                    refusal = e
+                    continue
+                try:
+                    await self.game.command("testforblock %d %d %d %s" % (*where, block))
+                except Refused:
+                    raise e from None
+            self.game.ways[name] = i
+            return
+        raise Refused("%s cannot face that way in Bedrock, or is not a block: %s" % (name, refusal))
 
     async def get_world_getBlock(self, x, y, z):
         """Bedrock only answers "is it this?", but when it is not, it says what

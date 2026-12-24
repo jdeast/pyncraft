@@ -69,6 +69,9 @@ class PretendGame:
         if w[0] == "setblock":
             if w[4] == "stoen":
                 return -1, {"statusMessage": 'Syntax error: Unexpected "stoen"'}
+            state = "weirdo" if w[4].endswith("stairs") else '"facing_direction' if w[4] == "ladder" else "bit"
+            if len(w) > 5 and state not in w[5]:
+                return -1, {"statusMessage": "Syntax error: Unexpected state"}
             where = tuple(map(int, w[1:4]))
             if self.blocks.get(where, "air") == w[4] or where[1] > 319:
                 return -2147352576, {"statusMessage": "The block couldn't be placed"}
@@ -136,6 +139,36 @@ def test_pyncraft_works_as_it_is(bridge):
     mc.postToChat('Hello, "you"')
     assert mc.getHeight(0, 0) == 63
     assert 'tellraw @a {"rawtext": [{"text": "Hello, \\"you\\""}]}' in bridge.commands
+
+
+def test_blocks_face_the_way_they_are_told(bridge, capsys):
+    mc = connect(bridge)
+    mc.setBlock(1, 2, 3, "OAK_STAIRS", "NORTH")
+    mc.setBlock(2, 2, 3, "OAK_STAIRS[half=top;facing=east]")
+    mc.setBlock(3, 2, 3, "LADDER", "WEST")
+    mc.getHeight(0, 0)
+    mc.setBlock(4, 2, 3, "LADDER", "EAST")
+    mc.getHeight(0, 0)
+    placed = [c for c in bridge.commands if c.startswith("setblock")]
+    assert 'setblock 1 2 3 oak_stairs ["weirdo_direction"=3]' in placed
+    assert 'setblock 2 2 3 oak_stairs ["upside_down_bit"=true,"weirdo_direction"=0]' in placed
+    # The first ladder has to find out how ladders are written; the next knows.
+    assert placed[-2:] == ['setblock 3 2 3 ladder ["facing_direction"=4]', 'setblock 4 2 3 ladder ["facing_direction"=5]']
+    assert capsys.readouterr().err.count("Fail") == 0
+    mc.setBlock(5, 2, 3, "STONE", "NORTH")
+    mc.setBlock(6, 2, 3, "STONE", "SIDEWAYS")
+    mc.setBlock(7, 2, 3, "STONE[lit=true]")
+    mc.getHeight(0, 0)
+    err = capsys.readouterr().err
+    assert "cannot face that way" in err and "not SIDEWAYS" in err and "lit=true does not work" in err
+
+
+def test_moving_somebody_waits_for_who_it_is(bridge):
+    mc = connect(bridge)
+    mc.player.setPlayer("alex")
+    mc.player.setPos(1, 2, 3)
+    mc.getHeight(0, 0)
+    assert 'tp "alex" 1.000 2.000 3.000' in bridge.commands
 
 
 def test_a_named_player(bridge):
