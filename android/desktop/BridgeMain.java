@@ -1,8 +1,9 @@
 package io.github.jdeast.fruitjuice;
 
-/** The app's bridge on a computer, for the tests. Prints its ports; ends when its input does. */
+/** The app's bridge on a computer, for the tests. Give it blocks.json. Prints its ports; ends when its input does. */
 public class BridgeMain {
     public static void main(String[] args) throws Exception {
+        Blocks.learn(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])), "UTF-8"));
         Bridge b = new Bridge(new Game.Listener() {
             @Override public void connected(boolean yes) { }
             @Override public void encrypted() { System.err.println("encrypted"); }

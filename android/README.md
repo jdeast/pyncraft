@@ -9,6 +9,8 @@ python android/get_web.py            # collect the page and Python, 41 MB, once 
 cd android && ./gradlew assembleDebug        # needs a JDK 17 and the Android SDK
 ```
 
+Installed apps keep the pages, Python, pyncraft and the names of Minecraft's blocks up to date by themselves. `.github/workflows/app.yml` publishes them to GitHub Pages after a push here, and within the hour after a push to FruitJuice; an app fetches them while it is open and uses them the next time it starts (`Updates`). Only changes to the Java need a new APK.
+
 The APK is `app/build/outputs/apk/debug/app-debug.apk`.
 
 - `Session`, `Blocks` and `Game` are `pyncraft/bedrock.py` in Java. Keep them in step: `tests/test_bedrock.py` runs the same tests against both.

@@ -114,7 +114,8 @@ def java_bridge(tmp_path_factory):
     out = tmp_path_factory.mktemp("classes")
     subprocess.run([javac, "--release", "11", "-encoding", "UTF-8", "-d", str(out), *map(str, files),
                     str(android / "desktop/BridgeMain.java")], check=True)
-    return [java, "-cp", str(out), "io.github.jdeast.fruitjuice.BridgeMain"]
+    (out / "blocks.json").write_text(json.dumps(bedrock.tables()), encoding="utf-8")
+    return [java, "-cp", str(out), "io.github.jdeast.fruitjuice.BridgeMain", str(out / "blocks.json")]
 
 
 @pytest.fixture(params=["python", "java"])
@@ -187,6 +188,9 @@ def test_blocks_face_the_way_they_are_told(bridge, capsys):
     # The first ladder has to find out how ladders are written; the next knows.
     assert placed[-2:] == ['setblock 3 2 3 ladder ["facing_direction"=4]', 'setblock 4 2 3 ladder ["facing_direction"=5]']
     assert capsys.readouterr().err.count("Fail") == 0
+    mc.setBlock(8, 2, 3, "OAK_STAIRS", "UP")
+    mc.getHeight(0, 0)
+    assert "oak_stairs cannot face UP" in capsys.readouterr().err
     mc.setBlock(5, 2, 3, "STONE", "NORTH")
     mc.setBlock(6, 2, 3, "STONE", "SIDEWAYS")
     mc.setBlock(7, 2, 3, "STONE[lit=true]")

@@ -274,31 +274,44 @@ def block_name(name):
     return JAVA_TO_BEDROCK.get(name, name.lower())
 
 
-STAIR_WAYS = {"EAST": 0, "WEST": 1, "SOUTH": 2, "NORTH": 3}
-WAYS = {"DOWN": 0, "UP": 1, "NORTH": 2, "SOUTH": 3, "WEST": 4, "EAST": 5}
-BED_WAYS = {"SOUTH": 0, "WEST": 1, "NORTH": 2, "EAST": 3}
+DIRECTIONS = ("NORTH", "SOUTH", "EAST", "WEST", "UP", "DOWN")
+
+
+def _ways(text, *names):
+    """The text for each direction, with what Bedrock calls it put in."""
+    return {d: text % n for d, n in zip(DIRECTIONS, names)}
+
+
+# The ways Bedrock might write a facing, likeliest first, for the first pattern
+# found in the block's name. It has a different one for each family of blocks,
+# and has moved blocks from one to another between versions. The wrong one is
+# refused, so they can be tried in turn.
+FACINGS = [
+    ("stairs$", [_ways('"weirdo_direction"=%d', 3, 2, 0, 1)]),
+    ("trapdoor$", [_ways('"direction"=%d', 3, 2, 0, 1)]),
+    ("", [_ways('"minecraft:cardinal_direction"="%s"', "north", "south", "east", "west"),
+          _ways('"facing_direction"=%d', 2, 3, 5, 4, 1, 0),
+          _ways('"minecraft:facing_direction"="%s"', "north", "south", "east", "west", "up", "down"),
+          _ways('"direction"=%d', 2, 0, 3, 1),
+          _ways('"pillar_axis"="%s"', "z", "z", "x", "x", "y", "y")]),
+]
+
+
+def tables():
+    """What the Android app's bridge has to know about Bedrock. It gets these
+    from here, so that they are written down once."""
+    return {"names": JAVA_TO_BEDROCK, "shown": SHOWN_AS, "facings": FACINGS}
 
 
 def facings(name, facing):
-    """The ways Bedrock might write this facing for this block, likeliest first.
-
-    It has a different one for each family of blocks, and has moved blocks from
-    one to another between versions. The wrong one is refused, so they can be
-    tried in turn.
-    """
     facing = facing.strip().upper()
-    if facing not in WAYS:
+    if facing not in DIRECTIONS:
         raise Refused("a block can face NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing)
-    if name.endswith("stairs") or name.endswith("trapdoor"):
-        if facing not in STAIR_WAYS:
-            raise Refused("%s cannot face %s" % (name, facing))
-        return [('"weirdo_direction"=%d' if name.endswith("stairs") else '"direction"=%d') % STAIR_WAYS[facing]]
-    flat = facing in STAIR_WAYS
-    axis = "y" if not flat else "z" if facing in ("NORTH", "SOUTH") else "x"
-    return ((['"minecraft:cardinal_direction"="%s"' % facing.lower()] if flat else [])
-            + ['"facing_direction"=%d' % WAYS[facing], '"minecraft:facing_direction"="%s"' % facing.lower()]
-            + (['"direction"=%d' % BED_WAYS[facing]] if flat else [])
-            + ['"pillar_axis"="%s"' % axis])
+    ways = next(ways for pattern, ways in FACINGS if re.search(pattern, name))
+    found = [w[facing] for w in ways if facing in w]
+    if not found:
+        raise Refused("%s cannot face %s" % (name, facing))
+    return found
 
 
 def bedrock_block(block, facing=None):

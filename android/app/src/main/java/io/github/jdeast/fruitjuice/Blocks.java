@@ -4,22 +4,24 @@ import io.github.jdeast.fruitjuice.Game.Refused;
 import java.util.*;
 import java.util.regex.*;
 
-/** FruitJuice's names for blocks, in Bedrock's. Keep in step with pyncraft/bedrock.py. */
+/** FruitJuice's names for blocks, in Bedrock's. */
 final class Blocks {
     static final int MAX_BLOCKS = 1_000_000;
-    private static final Map<String, String> TO_BEDROCK = new HashMap<>(), SHOWN = new HashMap<>();
-    static {
-        for (String p : ("BRICKS=brick_block SNOW=snow_layer SNOW_BLOCK=snow COBWEB=web TERRACOTTA=hardened_clay MELON=melon_block "
-                + "LILY_PAD=waterlily SPAWNER=mob_spawner NOTE_BLOCK=noteblock POWERED_RAIL=golden_rail NETHER_BRICKS=nether_brick "
-                + "END_STONE_BRICKS=end_bricks MAGMA_BLOCK=magma SLIME_BLOCK=slime SUGAR_CANE=reeds JACK_O_LANTERN=lit_pumpkin "
-                + "DIRT_PATH=grass_path CAVE_AIR=air VOID_AIR=air OAK_DOOR=wooden_door REPEATER=unpowered_repeater "
-                + "COMPARATOR=unpowered_comparator").split(" ")) TO_BEDROCK.put(p.split("=")[0], p.split("=")[1]);
-        SHOWN.put("MONSTER_SPAWNER", "SPAWNER");
-        SHOWN.put("REDSTONE_DUST", "REDSTONE_WIRE");
+    private static final List<String> DIRECTIONS = Arrays.asList("NORTH", "SOUTH", "EAST", "WEST", "UP", "DOWN");
+
+    /** names, shown and facings, as tables() in pyncraft/bedrock.py has them. Not written here, so that
+        the app can be told about a new version of Minecraft without being installed again. */
+    private static volatile Map<String, Object> tables = Collections.emptyMap();
+
+    static void learn(String json) {
+        Map<String, Object> t = Json.map(Json.parse(json));
+        if (!(t.get("facings") instanceof List) || Json.map(t.get("names")).isEmpty()) throw new IllegalArgumentException("these are not the tables");
+        tables = t;
     }
-    private static final List<String> STAIR_WAYS = Arrays.asList("EAST", "WEST", "SOUTH", "NORTH"),
-            WAYS = Arrays.asList("DOWN", "UP", "NORTH", "SOUTH", "WEST", "EAST"),
-            BED_WAYS = Arrays.asList("SOUTH", "WEST", "NORTH", "EAST");
+    private static String look(String table, String word, String otherwise) {
+        Object found = Json.map(tables.get(table)).get(word);
+        return found == null ? otherwise : found.toString();
+    }
 
     final String name;
     /** Its states, written the ways Bedrock might want them, likeliest first. */
@@ -32,7 +34,7 @@ final class Blocks {
         Matcher m = Pattern.compile("\\s*(\\w+)\\s*(?:\\[(.*)\\])?\\s*").matcher(block);
         String java = m.matches() ? m.group(1).toUpperCase(Locale.ROOT) : "";
         if (!java.matches("[A-Z0-9_]+")) throw new Refused("there is no block called " + block.trim());
-        Blocks b = new Blocks(TO_BEDROCK.containsKey(java) ? TO_BEDROCK.get(java) : java.toLowerCase(Locale.ROOT));
+        Blocks b = new Blocks(look("names", java, java.toLowerCase(Locale.ROOT)));
         List<String> fixed = new ArrayList<>();
         for (String state : m.group(2) == null ? new String[0] : m.group(2).split(";")) {
             if (state.isEmpty()) continue;
@@ -56,34 +58,26 @@ final class Blocks {
         return b;
     }
 
-    /**
-     * The ways Bedrock might write this facing for this block. It has a different one for each
-     * family of blocks, and has moved blocks from one to another between versions. The wrong one
-     * is refused, so they can be tried in turn.
-     */
+    /** The ways Bedrock might write this facing for this block, to be tried in turn. */
     private static List<String> facings(String name, String facing) throws Refused {
         facing = facing.trim().toUpperCase(Locale.ROOT);
-        if (!WAYS.contains(facing)) throw new Refused("a block can face NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing);
-        boolean flat = STAIR_WAYS.contains(facing), stairs = name.endsWith("stairs");
-        if (stairs || name.endsWith("trapdoor")) {
-            if (!flat) throw new Refused(name + " cannot face " + facing);
-            return Collections.singletonList((stairs ? "\"weirdo_direction\"=" : "\"direction\"=") + STAIR_WAYS.indexOf(facing));
+        if (!DIRECTIONS.contains(facing)) throw new Refused("a block can face NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing);
+        List<String> found = new ArrayList<>();
+        for (Object family : (List<?>) tables.getOrDefault("facings", Collections.emptyList())) {
+            List<?> f = (List<?>) family;       // a pattern, and the ways
+            if (!Pattern.compile(f.get(0).toString()).matcher(name).find()) continue;
+            for (Object way : (List<?>) f.get(1)) if (Json.map(way).containsKey(facing)) found.add(Json.map(way).get(facing).toString());
+            break;
         }
-        String low = facing.toLowerCase(Locale.ROOT), axis = !flat ? "y" : low.endsWith("th") ? "z" : "x";
-        List<String> l = new ArrayList<>();
-        if (flat) l.add("\"minecraft:cardinal_direction\"=\"" + low + "\"");
-        l.add("\"facing_direction\"=" + WAYS.indexOf(facing));
-        l.add("\"minecraft:facing_direction\"=\"" + low + "\"");
-        if (flat) l.add("\"direction\"=" + BED_WAYS.indexOf(facing));
-        l.add("\"pillar_axis\"=\"" + axis + "\"");
-        return l;
+        if (found.isEmpty()) throw new Refused(name + " cannot face " + facing);
+        return found;
     }
 
     /** Block of Gold => GOLD_BLOCK, Jack o'Lantern => JACK_O_LANTERN */
     static String shown(String text) {
         String n = text.trim().toUpperCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}_]+", "_").replaceAll("^_+|_+$", "");
         if (n.startsWith("BLOCK_OF_")) n = n.substring(9) + "_BLOCK";
-        return SHOWN.containsKey(n) ? SHOWN.get(n) : n;
+        return look("shown", n, n);
     }
 
     /** Cuts a cuboid into pieces that /fill will take, which is 32768 blocks. */

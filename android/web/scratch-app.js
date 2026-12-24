@@ -72,6 +72,7 @@
         if (mine && !window.confirm("Replace the project you have open? Save it first, under File, if you want to keep it.")) return;
         examples.hidden = true;
         try {
+            await joining;
             const here = String(await minecraft("getPlayerVector", {mode: 1})).split(",").map(Number);
             if (here.length !== 3 || here.some(isNaN)) throw new Error("Minecraft did not say where you are.");
             const r = await fetch("examples/" + encodeURIComponent(file) + ".sb3");
@@ -131,7 +132,7 @@
 
     // ---- starting ----
 
-    let loaded = false, connected = false;
+    let loaded = false, connected = false, joining = Promise.resolve();
     const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     const minecraft = function (block, args) { return window.vm.runtime._primitives["FruitJuice_" + block](args || {}, {}); };
 
@@ -155,6 +156,7 @@
         } catch (e) { console.error("could not open the kept project", e); }
         window.vm.on("PROJECT_CHANGED", function () { changed = true; });
         loaded = true;
+        tell("ready");
         listen();
     }
 
@@ -174,7 +176,7 @@
                 if (news.connected && !connected) {
                     help.hidden = true;
                     // So that a project need not begin with a connect block.
-                    minecraft("connect_p", {ip: "localhost", port: "14711"}).catch(function (e) { console.error(e); });
+                    joining = minecraft("connect_p", {ip: "localhost", port: "14711"}).catch(function (e) { console.error(e); });
                 }
                 connected = news.connected;
                 for (const word of news.said) (word === "run" ? run : stop)();
