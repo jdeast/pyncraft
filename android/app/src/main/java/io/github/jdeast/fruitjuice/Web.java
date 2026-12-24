@@ -19,6 +19,8 @@ final class Web implements Game.Listener {
     interface Host {
         /** One of the pages' files; null, or FileNotFoundException, if there is none. */
         InputStream open(String path) throws IOException;
+        /** A page has got as far as working. */
+        void works();
         /** Puts the /connect command on the clipboard. */
         void copy();
         /** Lets the reader choose where this goes. */
@@ -192,6 +194,7 @@ final class Web implements Game.Listener {
             case "say":
                 bridge.game.command("tellraw @a {\"rawtext\": [{\"text\": " + Json.quote(new String(body, StandardCharsets.UTF_8)) + "}]}");
                 return NOTHING;
+            case "ready": host.works(); return NOTHING;
             case "copy": host.copy(); return NOTHING;
             case "save": host.save(q.getOrDefault("name", "file").replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_"), body); return NOTHING;
             case "keep": host.keep(body); return NOTHING;
@@ -237,6 +240,8 @@ final class Web implements Game.Listener {
             } else if (first[0].equals("GET") && !path.contains("..")) {
                 String file = path.substring(1) + (path.endsWith("/") ? "index.html" : "");
                 type = type(file);
+                // The Python page asks for this last, once Python itself is running.
+                if (file.equals("browser.py")) host.works();
                 try (InputStream f = file.equals("kept.sb3") ? host.kept() : host.open(file)) { if (f != null) answer = all(f); } catch (FileNotFoundException e) { /* 404 */ }
             }
             if (answer == null && path.matches("/scratch/static/assets/[0-9a-f]+\\.\\w+")) {

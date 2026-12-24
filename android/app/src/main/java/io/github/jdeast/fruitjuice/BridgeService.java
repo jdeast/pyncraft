@@ -14,7 +14,9 @@ public class BridgeService extends Service implements Web.Host {
     static volatile String problem;
     static volatile boolean running;
 
+    private static final String NEWEST = "https://jdeast.github.io/pyncraft/app/";
     private Web web;
+    private volatile Updates updates;
 
     @Override public void onCreate() {
         getSystemService(NotificationManager.class).createNotificationChannel(
@@ -31,8 +33,15 @@ public class BridgeService extends Service implements Web.Host {
         web = new Web(this);
         Bridge.thread(() -> {
             try {
+                updates = new Updates(new File(getFilesDir(), "updates"), this::builtIn, NEWEST);
+                try (InputStream in = updates.open("blocks.json")) { Blocks.learn(Updates.text(in)); }
+                android.util.Log.i("pyncraft", "pages: " + updates.about());
                 web.start(Web.PORT, Bridge.GAME_PORT, Bridge.SCRATCH_PORT, Bridge.PYTHON_PORT);
                 running = true;
+                // Not while the pages are loading.
+                Thread.sleep(20_000);
+                android.util.Log.i("pyncraft", "looked for an update: " + updates.check());
+            } catch (InterruptedException e) { /* closing */
             } catch (IOException e) {
                 web.stop();
                 problem = "Another app is using the connection this one needs. If Bridge Test is running, stop it, then open this again.\n\n(" + e.getMessage() + ")";
@@ -40,7 +49,9 @@ public class BridgeService extends Service implements Web.Host {
         });
     }
 
-    @Override public InputStream open(String path) throws IOException { return getAssets().open("web/" + path); }
+    private InputStream builtIn(String path) throws IOException { return getAssets().open("web/" + path); }
+    @Override public InputStream open(String path) throws IOException { return updates.open(path); }
+    @Override public void works() { updates.works(); }
     @Override public void save(String name, byte[] file) { MainActivity.save(name, file); }
 
     @Override public void keep(byte[] project) throws IOException {

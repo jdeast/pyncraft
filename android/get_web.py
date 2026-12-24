@@ -2,6 +2,8 @@
 
     python android/get_web.py                          # the page as pinned below
     python android/get_web.py --page ../FruitJuice     # the page in a checkout
+    python android/get_web.py --page ../FruitJuice --publish site/app
+                                                       # and as the app fetches updates
 
 Run it before building. They go to app/src/main/assets/web, which is not in git:
 40 MB, and every byte of it can be had again. Downloads are pinned and checked.
@@ -9,9 +11,12 @@ Run it before building. They go to app/src/main/assets/web, which is not in git:
 import argparse
 import hashlib
 import io
+import json
 import pathlib
 import re
 import shutil
+import sys
+import time
 import urllib.request
 import zipfile
 
@@ -19,7 +24,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE / "app/src/main/assets/web"
 CACHE = HERE / ".downloads"
 
-FRUITJUICE = "ce56a115a083391670ef217f125611bfe674a6bf"
+FRUITJUICE = "23ded7e1a9a50d63268ab4fdb5ca71426063e223"
 PAGE = ["index.html", "app.js", "worker.js", "inapp.js", "pipe.js", "examples.js", "browser.py"]
 REPO_ZIP = "https://codeload.github.com/jdeast/FruitJuice/zip/%s"
 
@@ -38,6 +43,10 @@ PINNED = {
     "codemirror/codemirror.js": (CODEMIRROR + "lib/codemirror.js", "e98aac5ffa07bae58acd4ff07c4293059f8921c0ae0eba506929d8c6f41c9288"),
     "codemirror/python.js": (CODEMIRROR + "mode/python/python.js", "19a59ca387addb04e95002c9adbe2b8c231427ce49369ac537107e3088a6947c"),
 }
+
+# What the pages need the app to be able to do; SHELL in Updates.java is what it
+# can. An app that is behind does not take the update.
+SHELL = 1
 
 CONFIG = """// Written by android/get_web.py in the pyncraft repository.
 export const APP = true;
@@ -95,6 +104,31 @@ if (innerWidth < 820) document.querySelector('meta[name="viewport"]').content = 
     (WEB / "scratch/index.html").write_text(text, encoding="utf-8", newline="\n")
 
 
+def plain(name, data):
+    """The same bytes wherever the checkout was made: Windows adds to line endings."""
+    return data.replace(b"\r\n", b"\n") if name.endswith((".html", ".js", ".css", ".py", ".svg", ".json")) else data
+
+
+def write_manifest(publish):
+    files = {}
+    for file in sorted(f for f in WEB.rglob("*") if f.is_file()):
+        name = file.relative_to(WEB).as_posix()
+        data = plain(name, file.read_bytes())
+        file.write_bytes(data)
+        files[name] = hashlib.sha256(data).hexdigest()
+    made = {"shell": SHELL, "files": files}
+    made["id"] = hashlib.sha256(json.dumps(made, sort_keys=True).encode()).hexdigest()
+    made["made"] = int(time.time())
+    text = json.dumps(made, indent=1)
+    (WEB / "manifest.json").write_text(text, encoding="utf-8", newline="\n")
+    if publish:
+        (publish / "files").mkdir(parents=True, exist_ok=True)
+        for name, sha in files.items():
+            shutil.copyfile(WEB / name, publish / "files" / sha)
+        (publish / "manifest.json").write_text(text, encoding="utf-8", newline="\n")
+    return made["id"]
+
+
 def download(url):
     with urllib.request.urlopen(url, timeout=120) as r:
         return r.read()
@@ -116,6 +150,7 @@ def pinned(url, sha):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--page", type=pathlib.Path, help="a FruitJuice checkout to take the page from")
+    parser.add_argument("--publish", type=pathlib.Path, help="also write the files the way the app fetches updates")
     options = parser.parse_args()
 
     if WEB.exists():
@@ -143,9 +178,16 @@ def main():
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
         for file in sorted((HERE.parent / "pyncraft").glob("*.py")):
-            z.write(file, "pyncraft/" + file.name)
+            # Always the same bytes for the same files.
+            z.writestr(zipfile.ZipInfo("pyncraft/" + file.name, (2026, 1, 1, 0, 0, 0)), plain(file.name, file.read_bytes()),
+                       zipfile.ZIP_DEFLATED)
     (WEB / "pyncraft.zip").write_bytes(packed.getvalue())
 
+    sys.path.insert(0, str(HERE.parent))
+    from pyncraft import bedrock
+    (WEB / "blocks.json").write_text(json.dumps(bedrock.tables(), indent=1), encoding="utf-8", newline="\n")
+
+    print("version", write_manifest(options.publish))
     size = sum(f.stat().st_size for f in WEB.rglob("*") if f.is_file())
     print("%s: %.1f MB" % (WEB, size / 1e6))
 

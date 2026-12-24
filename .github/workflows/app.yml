@@ -1,0 +1,106 @@
+name: App
+
+# Publishes what installed Android apps update themselves with: the Python and
+# Scratch pages, Python, pyncraft and the names of Minecraft's blocks. See
+# android/README.md. What gets out of here reaches people's tablets by itself,
+# so it is started and tried in a browser first.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The pages live in the FruitJuice repository, which cannot start this. A run
+  # with nothing new ends at the first step.
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: app-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      new: ${{ steps.look.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: jdeast/FruitJuice
+          path: fruitjuice
+
+      - name: Is there anything new?
+        id: look
+        run: |
+          mkdir -p site/app
+          echo "$(git rev-parse HEAD) $(git -C fruitjuice rev-parse HEAD)" > site/app/from.txt
+          live=$(curl -fsS https://jdeast.github.io/pyncraft/app/from.txt || true)
+          if [ "${{ github.event_name }}" = schedule ] && [ "$live" = "$(cat site/app/from.txt)" ]; then
+            echo "new=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v7
+        if: steps.look.outputs.new == 'yes'
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        if: steps.look.outputs.new == 'yes'
+        with:
+          node-version: "24"
+
+      - uses: actions/setup-java@v4
+        if: steps.look.outputs.new == 'yes'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Test the bridges and the updater
+        if: steps.look.outputs.new == 'yes'
+        run: |
+          python -m pip install -e ".[test]"
+          python -m pytest -q tests/test_bedrock.py tests/test_app_updates.py
+
+      - name: Test the Scratch blocks
+        if: steps.look.outputs.new == 'yes'
+        run: |
+          cd fruitjuice
+          for t in test/scratch/*.test.js test/python/*.test.mjs; do node "$t"; done
+
+      - name: Collect the files
+        if: steps.look.outputs.new == 'yes'
+        run: |
+          python android/get_web.py --page fruitjuice --publish site/app
+          echo '<!DOCTYPE html><title>pyncraft</title><a href="https://github.com/jdeast/pyncraft">pyncraft</a>' > site/index.html
+
+      - name: Start them in a browser
+        if: steps.look.outputs.new == 'yes'
+        run: |
+          source=android/app/src/main/java/io/github/jdeast/fruitjuice
+          javac --release 11 -encoding UTF-8 -d classes $(ls $source/*.java | grep -v -e MainActivity -e BridgeService) android/desktop/*.java
+          node android/desktop/smoke.mjs classes android/app/src/main/assets/web
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.look.outputs.new == 'yes' && github.ref == 'refs/heads/main'
+        with:
+          path: site
+
+  publish:
+    needs: build
+    if: needs.build.outputs.new == 'yes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
