@@ -24,7 +24,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE / "app/src/main/assets/web"
 CACHE = HERE / ".downloads"
 
-FRUITJUICE = "23ded7e1a9a50d63268ab4fdb5ca71426063e223"
+FRUITJUICE = "f31236866adf737f0a94ca9fd5cdc4c235a7b7a1"
 PAGE = ["index.html", "app.js", "worker.js", "inapp.js", "pipe.js", "examples.js", "browser.py"]
 REPO_ZIP = "https://codeload.github.com/jdeast/FruitJuice/zip/%s"
 
@@ -176,13 +176,15 @@ def main():
 
     # The library as it is in this checkout.
     packed = io.BytesIO()
-    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(packed, "w") as z:
         for file in sorted((HERE.parent / "pyncraft").glob("*.py")):
             # Always the same bytes for the same files.
-            z.writestr(zipfile.ZipInfo("pyncraft/" + file.name, (2026, 1, 1, 0, 0, 0)), plain(file.name, file.read_bytes()),
-                       zipfile.ZIP_DEFLATED)
+            info = zipfile.ZipInfo("pyncraft/" + file.name, (2026, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            z.writestr(info, plain(file.name, file.read_bytes()), zipfile.ZIP_STORED)
     (WEB / "pyncraft.zip").write_bytes(packed.getvalue())
 
+    (WEB / "notices.txt").write_bytes(plain("notices.py", (HERE / "notices.txt").read_bytes()))
     sys.path.insert(0, str(HERE.parent))
     from pyncraft import bedrock
     (WEB / "blocks.json").write_text(json.dumps(bedrock.tables(), indent=1), encoding="utf-8", newline="\n")

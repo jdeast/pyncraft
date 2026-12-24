@@ -2,6 +2,11 @@ A Python API to Minecraft that works with the [FruitJuice](https://github.com/jd
 
 See [FruitJuice/README_server_setup.md](https://github.com/jdeast/FruitJuice/blob/master/README_server_setup.md) for instructions to set up your own python/scratch server that works on java or bedrock.
 
+## On an Android tablet, with no server and no computer
+
+The Pyncraft app runs Python and Scratch beside Minecraft Bedrock on the same tablet:
+https://jdeast.github.io/pyncraft/
+
 ## Bedrock, with no server (experimental)
 
 You can also program a world you have open in Minecraft Bedrock, with no server and
@@ -17,7 +22,7 @@ to `localhost`, as if a FruitJuice server were running there. If the game refuse
 websockets on in its settings, and "Require Encrypted Websockets" off.
 
 Placing and filling blocks, reading them, chat, moving the player, titles and spawning
-work. Facings and other block states, signs, chests and books do not yet.
+work, and so do facings and a few other block states. Signs, chests and books do not.
 
 ## Running the examples
 
