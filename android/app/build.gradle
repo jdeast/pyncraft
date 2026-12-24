@@ -8,8 +8,19 @@ android {
         applicationId "io.github.jdeast.pyncraft"
         minSdk 26
         targetSdk 34
-        versionCode 5
-        versionName "0.5"
+        versionCode 6
+        versionName "0.6"
+    }
+    // The key is not in the repository. Without it a release is built unsigned, and nobody can install it.
+    def key = new File(System.getProperty("user.home"), ".pyncraft-signing/signing.properties")
+    if (key.exists()) {
+        def p = new Properties()
+        key.withInputStream { p.load(it) }
+        signingConfigs { release {
+            storeFile file(p.storeFile); storePassword p.storePassword
+            keyAlias p.keyAlias; keyPassword p.keyPassword
+        } }
+        buildTypes { release { signingConfig signingConfigs.release } }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
     lint { abortOnError true; checkReleaseBuilds false }

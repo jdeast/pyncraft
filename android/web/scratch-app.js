@@ -48,7 +48,7 @@
         '<li>Open a world with <strong>cheats</strong> on.</li>' +
         '<li>Open the chat and type <code>/connect localhost:14712</code> <button class="copy">Copy</button></li></ol>' +
         '<p>The blocks are under <strong>Minecraft</strong>, at the bottom left. Press Run, or say <strong>run</strong> and <strong>stop</strong> in Minecraft\'s chat.</p>' +
-        '<button class="close">Close</button>';
+        '<button class="close">Close</button> <a href="/notices.txt">About and licenses</a>';
     help.querySelector(".copy").onclick = function () { tell("copy"); this.textContent = "Copied"; };
     help.querySelector(".close").onclick = function () { help.hidden = true; };
     document.body.append(bar, help, examples);

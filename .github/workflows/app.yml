@@ -77,7 +77,7 @@ jobs:
         if: steps.look.outputs.new == 'yes'
         run: |
           python android/get_web.py --page fruitjuice --publish site/app
-          echo '<!DOCTYPE html><title>pyncraft</title><a href="https://github.com/jdeast/pyncraft">pyncraft</a>' > site/index.html
+          cp android/site/* android/notices.txt site/
 
       - name: Start them in a browser
         if: steps.look.outputs.new == 'yes'
