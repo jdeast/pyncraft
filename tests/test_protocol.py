@@ -319,6 +319,66 @@ def test_a_book_of_one_page_may_be_given_as_a_string(conn):
     assert last_sent(mc.conn) == "world.setBook(1,2,3,0,T,Me,all of it)"
 
 
+# ── pictures ─────────────────────────────────────────────────────────────────
+
+def pictures(conn):
+    """what was sent: (x, y, z, facing) -> the bytes of that map"""
+    from base64 import b64decode
+    out = {}
+    for line in conn.lines:
+        x, y, z, facing, data = line[len("world.setPicture("):-1].split(",")
+        out[int(x), int(y), int(z), facing] = b64decode(data)
+    return out
+
+
+class Recorder:
+    def __init__(self):
+        self.lines = []
+
+    def send(self, f, *data):
+        self.lines.append(f.decode() + "(" + ",".join(map(str, data)) + ")")
+
+
+@pytest.mark.parametrize("facing, second", [("NORTH", (4, 70, 5)), ("SOUTH", (6, 70, 5)), ("EAST", (5, 70, 4)), ("WEST", (5, 70, 6))])
+def test_a_wide_picture_reads_from_left_to_right(conn, facing, second):
+    mc = world_with(conn)
+    mc.conn = Recorder()
+    red, blue = (255, 0, 0), (0, 0, 255)
+    mc.setPicture(5, 70, 5, facing, [[red] * 128 + [blue] * 128] * 128, 2)
+    sent = pictures(mc.conn)
+    assert sent[(5, 70, 5, facing)] == bytes(red) * 128 * 128
+    assert sent[second + (facing,)] == bytes(blue) * 128 * 128
+
+
+def test_a_high_picture_goes_down_from_the_top(conn):
+    mc = world_with(conn)
+    mc.conn = Recorder()
+    mc.setPicture(5, 70, 5, "south", [[(1, 2, 3)] * 128] * 128 + [[(4, 5, 6)] * 128] * 128, 1, 2)
+    sent = pictures(mc.conn)
+    assert sent[(5, 70, 5, "SOUTH")][:3] == bytes((1, 2, 3))
+    assert sent[(5, 69, 5, "SOUTH")][:3] == bytes((4, 5, 6))
+
+
+def test_a_picture_that_does_not_fit_is_refused(conn):
+    mc = world_with(conn)
+    with pytest.raises(ValueError, match="128 rows of 256"):
+        mc.setPicture(0, 0, 0, "NORTH", [[(0, 0, 0)] * 128] * 128, 2)
+    with pytest.raises(ValueError, match="facing"):
+        mc.setPicture(0, 0, 0, "LEFT", [])
+    with pytest.raises(ValueError, match="floor"):
+        mc.setPicture(0, 0, 0, "UP", [], 2)
+
+
+def test_an_image_file_is_stretched_to_fit_and_see_through_parts_are_white(conn, tmp_path):
+    image = pytest.importorskip("PIL.Image")
+    file = tmp_path / "dot.png"
+    image.new("RGBA", (10, 10), (0, 0, 0, 0)).save(file)
+    mc = world_with(conn)
+    mc.conn = Recorder()
+    mc.setPicture(0, 70, 0, "NORTH", file)
+    assert pictures(mc.conn)[(0, 70, 0, "NORTH")] == b"\xff" * 49152
+
+
 # ── reading back what is there ───────────────────────────────────────────────
 
 def test_a_comma_on_a_sign_stays_in_its_line(conn):

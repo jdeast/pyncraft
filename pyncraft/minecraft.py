@@ -1,3 +1,4 @@
+from base64 import b64encode
 from urllib.parse import quote, unquote
 from .connection import Connection
 from .vec3 import Vec3
@@ -709,6 +710,62 @@ class Minecraft:
         # Percent-encoded, because the protocol splits on commas and line breaks.
         text = [quote(str(s), safe=" ") for s in (title, author, *pages)]
         self.conn.send(b"world.setBook", x, y, z, slot, text)
+
+    def setPicture(self, x:int, y:int, z:int, facing:str, picture, wide:int=1, high:int=1) -> None:
+        """Hang a picture on a wall (x,y,z,facing,picture,[wide,high])
+
+        For example, on a wall whose front you see looking north:
+            mc.setPicture(0, 70, 0, "SOUTH", "cat.png", 3, 2)
+
+        x,y,z is where its top left corner hangs, in the empty space in front
+        of the wall. facing is the way the picture looks: away from the wall.
+        It covers wide by high blocks, and is stretched to fit. There must be a
+        solid block behind every part. Hanging another picture in the same
+        place replaces the first.
+
+        picture is the name of an image file, or a Pillow image; both need the
+        Pillow package. Without it, picture can be a list of rows, each a list
+        of (red, green, blue) from 0 to 255: 128 dots for each block. The game
+        shows the nearest of the few colours a map has. Needs FruitJuice 0.5.9.
+        """
+        facing = str(facing).upper()
+        # The way to go, along the wall, from the left of the picture to the right.
+        right = {"NORTH": (-1, 0), "SOUTH": (1, 0), "EAST": (0, -1), "WEST": (0, 1), "UP": (0, 0), "DOWN": (0, 0)}
+        if facing not in right:
+            raise ValueError("facing must be NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing)
+        if wide < 1 or high < 1:
+            raise ValueError("a picture is at least 1 block wide and high")
+        if facing in ("UP", "DOWN") and (wide, high) != (1, 1):
+            raise ValueError("a picture on a floor or ceiling is one block")
+        w, h = 128 * wide, 128 * high
+        if isinstance(picture, (str, bytes)) or hasattr(picture, "__fspath__"):
+            try:
+                from PIL import Image
+            except ImportError:
+                raise ImportError("showing an image file needs Pillow: pip install pillow") from None
+            with Image.open(picture) as opened:
+                picture = opened.convert("RGBA")
+        if hasattr(picture, "convert") and hasattr(picture, "tobytes"):
+            if picture.mode != "RGB":
+                # See-through parts become white rather than whatever colour hides there.
+                picture = picture.convert("RGBA")
+                white = picture.copy()
+                white.paste((255, 255, 255, 255), (0, 0) + picture.size)
+                white.alpha_composite(picture)
+                picture = white.convert("RGB")
+            if picture.size != (w, h):
+                picture = picture.resize((w, h))
+            data = picture.tobytes()
+        else:
+            rows = [bytes(int(c) for dot in row for c in dot) for row in picture]
+            if len(rows) != h or any(len(row) != 3 * w for row in rows):
+                raise ValueError("the picture must be " + str(h) + " rows of " + str(w) + " dots of (red, green, blue)")
+            data = b"".join(rows)
+        dx, dz = right[facing]
+        for j in range(high):
+            for i in range(wide):
+                tile = b"".join(data[3 * (w * (128 * j + r) + 128 * i):][:384] for r in range(128))
+                self.conn.send(b"world.setPicture", x + i * dx, y - j, z + i * dz, facing, b64encode(tile).decode())
 
     def getEntities(self, x1:int, y1:int, z1:int, x2:int, y2:int, z2:int, entityType:str="") -> list:
         """Everything alive or lying about in a region => [(id, type, Vec3)]
