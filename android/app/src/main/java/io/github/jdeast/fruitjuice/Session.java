@@ -108,6 +108,13 @@ final class Session {
                 int[] p = at(rest(a, 3), 0);
                 return game.command(String.format(Locale.US, "tp %s %d %d %d", who, p[0], p[1], p[2]));
             }
+            case "player.setDirection": {
+                String who = who(a, 3);
+                a = rest(a, 3);
+                double x = number(a[0]), y = number(a[1]), z = number(a[2]);
+                return game.command(String.format(Locale.US, "tp %s ~ ~ ~ %.2f %.2f", who,
+                        Math.toDegrees(Math.atan2(-x, z)), Math.toDegrees(-Math.atan2(y, Math.hypot(x, z)))));
+            }
             case "player.sendTitle": {
                 String who = who(a, 5);
                 a = rest(a, 5);

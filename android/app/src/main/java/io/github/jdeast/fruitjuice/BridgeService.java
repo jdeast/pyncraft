@@ -4,10 +4,10 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
 import android.os.*;
-import java.io.IOException;
+import java.io.*;
 
 /** Keeps the bridge running while Minecraft is in front. */
-public class BridgeService extends Service {
+public class BridgeService extends Service implements Web.Host {
     private static final String STOP = "stop";
 
     /** Null until it has started, one way or the other. */
@@ -28,7 +28,7 @@ public class BridgeService extends Service {
         else startForeground(1, n);
 
         problem = null;
-        web = new Web(path -> getAssets().open("web/" + path), this::copy);
+        web = new Web(this);
         Bridge.thread(() -> {
             try {
                 web.start(Web.PORT, Bridge.GAME_PORT, Bridge.SCRATCH_PORT, Bridge.PYTHON_PORT);
@@ -40,7 +40,21 @@ public class BridgeService extends Service {
         });
     }
 
-    private void copy() {
+    @Override public InputStream open(String path) throws IOException { return getAssets().open("web/" + path); }
+    @Override public void save(String name, byte[] file) { MainActivity.save(name, file); }
+
+    @Override public void keep(byte[] project) throws IOException {
+        // Written beside it first: a tablet may run out of battery half way.
+        File part = new File(getFilesDir(), "kept.part");
+        try (OutputStream out = new FileOutputStream(part)) { out.write(project); }
+        if (!part.renameTo(new File(getFilesDir(), "kept.sb3"))) throw new IOException("could not keep the project");
+    }
+    @Override public InputStream kept() throws IOException {
+        File f = new File(getFilesDir(), "kept.sb3");
+        return f.exists() ? new FileInputStream(f) : null;
+    }
+
+    @Override public void copy() {
         new Handler(Looper.getMainLooper()).post(() -> getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("command", "/connect localhost:" + Bridge.GAME_PORT)));
     }

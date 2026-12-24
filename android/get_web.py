@@ -1,10 +1,10 @@
-"""Collect the files the app carries: the Python page, Python itself, and pyncraft.
+"""Collect the files the app carries: the Python and Scratch pages, Python itself, and pyncraft.
 
     python android/get_web.py                          # the page as pinned below
     python android/get_web.py --page ../FruitJuice     # the page in a checkout
 
 Run it before building. They go to app/src/main/assets/web, which is not in git:
-20 MB, and every byte of it can be had again. Downloads are pinned and checked.
+40 MB, and every byte of it can be had again. Downloads are pinned and checked.
 """
 import argparse
 import hashlib
@@ -19,9 +19,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE / "app/src/main/assets/web"
 CACHE = HERE / ".downloads"
 
-FRUITJUICE = "a34c5e21ef39c25bbe285b08ffc3f2b833ff3266"
+FRUITJUICE = "ce56a115a083391670ef217f125611bfe674a6bf"
 PAGE = ["index.html", "app.js", "worker.js", "inapp.js", "pipe.js", "examples.js", "browser.py"]
-PAGE_URL = "https://raw.githubusercontent.com/jdeast/FruitJuice/%s/docs/python/%s"
+REPO_ZIP = "https://codeload.github.com/jdeast/FruitJuice/zip/%s"
 
 PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/"
 CODEMIRROR = "https://cdn.jsdelivr.net/npm/codemirror@5.65.21/"
@@ -44,6 +44,45 @@ export const APP = true;
 export const PYODIDE = new URL("./pyodide/", import.meta.url).href;
 export const PYNCRAFT = new URL("./pyncraft.zip", import.meta.url).href;
 """
+
+
+class Checkout:
+    """FruitJuice's docs folder, on this computer or from GitHub."""
+
+    def __init__(self, folder):
+        if folder:
+            self.read = lambda name: (folder / "docs" / name).read_bytes()
+            self.names = [f.relative_to(folder / "docs").as_posix() for f in (folder / "docs").rglob("*") if f.is_file()]
+            return
+        kept = CACHE / (FRUITJUICE + ".zip")
+        if not kept.exists():
+            CACHE.mkdir(exist_ok=True)
+            kept.write_bytes(download(REPO_ZIP % FRUITJUICE))
+        pack = zipfile.ZipFile(kept)
+        top = pack.namelist()[0].split("/")[0] + "/docs/"
+        self.read = lambda name: pack.read(top + name)
+        self.names = [n[len(top):] for n in pack.namelist() if n.startswith(top) and not n.endswith("/")]
+
+
+def add_scratch(docs):
+    for name in docs.names:
+        # The rest of the pictures are for the tutorials and libraries, 60 MB of them.
+        if name in ("lib.min.js", "chunks/gui.js", "scratch.js", "static/scratch.png") or \
+                name.startswith("static/blocks-media/") or (name.startswith("static/assets/") and name.endswith(".svg")):
+            target = WEB / "scratch" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(docs.read(name))
+    for file in (HERE / "web").iterdir():
+        (WEB / "scratch" / file.name).write_bytes(file.read_bytes())
+    text = docs.read("index.html").decode("utf-8")
+    if text.count("</head>") != 1 or text.count("</body>") != 1:
+        raise SystemExit("Scratch's index.html is not as expected")
+    # A little smaller than life, so that more than the palette fits beside Minecraft.
+    text = text.replace("</head>", """<script>
+if (innerWidth < 820) document.querySelector('meta[name="viewport"]').content = "width=820";
+</script><link rel="stylesheet" href="scratch-app.css"></head>""")
+    text = text.replace("</body>", '<script src="scratch-app.js"></script></body>')
+    (WEB / "scratch/index.html").write_text(text, encoding="utf-8", newline="\n")
 
 
 def download(url):
@@ -76,9 +115,10 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(pinned(url, sha))
 
+    docs = Checkout(options.page)
+    add_scratch(docs)
     for name in PAGE:
-        data = ((options.page / "docs/python" / name).read_bytes() if options.page
-                else download(PAGE_URL % (FRUITJUICE, name)))
+        data = docs.read("python/" + name)
         if name == "index.html":
             text = data.decode("utf-8")
             text, n = re.subn(r"https://cdn\.jsdelivr\.net/npm/codemirror@[\d.]+/(?:lib|mode/python)/", "codemirror/", text)

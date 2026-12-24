@@ -203,6 +203,15 @@ def test_moving_somebody_waits_for_who_it_is(bridge):
     assert 'tp "alex" 1.000 2.000 3.000' in bridge.commands
 
 
+def test_looking_along_a_vector(bridge):
+    mc = connect(bridge)
+    mc.player.setDirection(-1, 0, 0)
+    mc.player.setDirection(0, 1, 1)
+    mc.getHeight(0, 0)
+    assert "tp @s ~ ~ ~ 90.00 -0.00" in bridge.commands or "tp @s ~ ~ ~ 90.00 0.00" in bridge.commands
+    assert any(re.fullmatch(r"tp @s ~ ~ ~ -?0\.00 -45\.00", c) for c in bridge.commands)
+
+
 def test_a_named_player(bridge):
     mc = connect(bridge, "Steve the 2nd")
     mc.player.setPos(1, 2, 3)

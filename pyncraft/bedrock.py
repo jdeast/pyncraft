@@ -535,6 +535,12 @@ class Session:
         who, (x, y, z) = self.who(args, 3)
         await self.game.command("tp %s %d %d %d" % (who, *at(x, y, z)))
 
+    async def do_player_setDirection(self, *args):
+        who, along = self.who(args, 3)
+        x, y, z = map(float, along)
+        await self.game.command("tp %s ~ ~ ~ %.2f %.2f" % (
+            who, math.degrees(math.atan2(-x, z)), math.degrees(-math.atan2(y, math.hypot(x, z)))))
+
     async def do_player_sendTitle(self, *args):
         who, (title, sub, fade_in, stay, fade_out) = self.who(args, 5)
         await self.game.command("titleraw %s times %d %d %d" % (who, int(fade_in), int(stay), int(fade_out)))

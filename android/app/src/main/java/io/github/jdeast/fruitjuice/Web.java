@@ -7,19 +7,33 @@ import java.util.*;
 import java.util.concurrent.*;
 
 /**
- * Serves the Python page to the app's own web view, and is the page's way to Minecraft.
- * The other end is inapp.js and app.js in FruitJuice's docs/python.
+ * Serves the Python and Scratch pages to the app's own web view, and is Python's way to Minecraft.
+ * The other end is inapp.js and app.js in FruitJuice's docs/python, and scratch-app.js here.
  */
 final class Web implements Game.Listener {
     static final int PORT = 14710;
     private static final byte DATA = 1, OPENED = 2, FAILED = 3, INPUT = 5, STOPPED = 9;
     private static final byte[] NOTHING = {};
 
-    /** Where the page's files are; null if there is no such file. */
-    interface Files { InputStream open(String path) throws IOException; }
+    /** The device the app is on. */
+    interface Host {
+        /** One of the pages' files; null, or FileNotFoundException, if there is none. */
+        InputStream open(String path) throws IOException;
+        /** Puts the /connect command on the clipboard. */
+        void copy();
+        /** Lets the reader choose where this goes. */
+        void save(String name, byte[] file) throws IOException;
+        /** The Scratch project being worked on, for next time. */
+        void keep(byte[] project) throws IOException;
+        InputStream kept() throws IOException;
+    }
 
-    private final Files files;
-    private final Runnable copy;
+    /** Pictures the app leaves out, because there are 60 MB of them, come from here if there is a network. */
+    private static final String PICTURES = "https://jdeast.github.io/FruitJuice/static/assets/";
+    private static final String MAY_LOAD = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws://localhost:* wss://localhost:* "
+            + "ws://127.0.0.1:* wss://127.0.0.1:* https://cdn.assets.scratch.mit.edu https://assets.scratch.mit.edu https://jdeast.github.io";
+
+    private final Host host;
     private final Bridge bridge = new Bridge(this);
 
     /** What is waiting for Python: a kind, then text. */
@@ -31,9 +45,10 @@ final class Web implements Game.Listener {
     private final Object news = new Object();
     private int number = 1;
     private boolean encrypted;
-    private final List<String> said = new ArrayList<>();
+    /** The latest words from the chat, and the number of the news each came with. */
+    private final Deque<Map.Entry<Integer, String>> said = new ArrayDeque<>();
 
-    Web(Files files, Runnable copy) { this.files = files; this.copy = copy; }
+    Web(Host host) { this.host = host; }
 
     /** Returns the ports of the page, the game, Scratch and Python. */
     int[] start(int port, int gamePort, int scratchPort, int pythonPort) throws IOException {
@@ -48,7 +63,10 @@ final class Web implements Game.Listener {
     @Override public void encrypted() { tell(() -> encrypted = true); }
     @Override public void chat(String who, String text) {
         String word = text.trim().toLowerCase(Locale.ROOT);
-        if (word.equals("run") || word.equals("stop")) tell(() -> said.add(word));
+        if (word.equals("run") || word.equals("stop")) tell(() -> {
+            said.add(new AbstractMap.SimpleEntry<>(number + 1, word));
+            if (said.size() > 20) said.remove();
+        });
     }
     private void tell(Runnable change) { synchronized (news) { change.run(); number++; news.notifyAll(); } }
 
@@ -61,8 +79,8 @@ final class Web implements Game.Listener {
                 news.wait(left);
             }
             List<String> words = new ArrayList<>();
-            for (String w : said) words.add(Json.quote(w));
-            said.clear();
+            // Whoever asks for the first time has no use for what was said before.
+            if (after > 0) for (Map.Entry<Integer, String> w : said) if (w.getKey() > after) words.add(Json.quote(w.getValue()));
             return "{\"number\": " + number + ", \"connected\": " + bridge.game.connected() + ", \"encrypted\": " + encrypted
                     + ", \"said\": [" + String.join(", ", words) + "]}";
         }
@@ -174,7 +192,9 @@ final class Web implements Game.Listener {
             case "say":
                 bridge.game.command("tellraw @a {\"rawtext\": [{\"text\": " + Json.quote(new String(body, StandardCharsets.UTF_8)) + "}]}");
                 return NOTHING;
-            case "copy": copy.run(); return NOTHING;
+            case "copy": host.copy(); return NOTHING;
+            case "save": host.save(q.getOrDefault("name", "file").replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_"), body); return NOTHING;
+            case "keep": host.keep(body); return NOTHING;
             case "news": return news(Integer.parseInt(q.getOrDefault("after", "0"))).getBytes(StandardCharsets.UTF_8);
             default: return null;
         }
@@ -200,6 +220,7 @@ final class Web implements Game.Listener {
             String[] target = first[1].split("\\?", 2);
             String path = URLDecoder.decode(target[0], "UTF-8"), type = "text/plain; charset=utf-8", status = "200 OK";
             byte[] answer = null;
+            String elsewhere = "";
             // A web page elsewhere can point a name of its own at this device, but not change this header.
             if (!head.getOrDefault("host", "").matches("(localhost|127\\.0\\.0\\.1|\\[::1\\]):\\d+")) status = "403 Forbidden";
             else if (path.startsWith("/api/")) {
@@ -214,9 +235,13 @@ final class Web implements Game.Listener {
                     answer = api(path.substring(5), q, body);
                 }
             } else if (first[0].equals("GET") && !path.contains("..")) {
-                String file = path.equals("/") ? "index.html" : path.substring(1);
+                String file = path.substring(1) + (path.endsWith("/") ? "index.html" : "");
                 type = type(file);
-                try (InputStream f = files.open(file)) { if (f != null) answer = all(f); } catch (FileNotFoundException e) { /* 404 */ }
+                try (InputStream f = file.equals("kept.sb3") ? host.kept() : host.open(file)) { if (f != null) answer = all(f); } catch (FileNotFoundException e) { /* 404 */ }
+            }
+            if (answer == null && path.matches("/scratch/static/assets/[0-9a-f]+\\.\\w+")) {
+                status = "302 Found";
+                elsewhere = "Location: " + PICTURES + path.substring(path.lastIndexOf('/') + 1) + "\r\n";
             }
             if (answer == null) {
                 if (status.startsWith("200")) status = "404 Not Found";
@@ -225,6 +250,7 @@ final class Web implements Game.Listener {
             }
             ByteArrayOutputStream b = new ByteArrayOutputStream(answer.length + 200);
             b.write(("HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + answer.length
+                    + "\r\n" + elsewhere + "Content-Security-Policy: " + MAY_LOAD
                     + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             b.write(answer);
             out.write(b.toByteArray());
@@ -246,6 +272,8 @@ final class Web implements Game.Listener {
             case "css": return "text/css; charset=utf-8";
             case "js": case "mjs": return "text/javascript; charset=utf-8";
             case "json": return "application/json";
+            case "svg": return "image/svg+xml";
+            case "png": return "image/png";
             case "wasm": return "application/wasm";
             case "py": return "text/plain; charset=utf-8";
             default: return "application/octet-stream";
