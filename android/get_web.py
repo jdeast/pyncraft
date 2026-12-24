@@ -1,0 +1,104 @@
+"""Collect the files the app carries: the Python page, Python itself, and pyncraft.
+
+    python android/get_web.py                          # the page as pinned below
+    python android/get_web.py --page ../FruitJuice     # the page in a checkout
+
+Run it before building. They go to app/src/main/assets/web, which is not in git:
+20 MB, and every byte of it can be had again. Downloads are pinned and checked.
+"""
+import argparse
+import hashlib
+import io
+import pathlib
+import re
+import shutil
+import urllib.request
+import zipfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+WEB = HERE / "app/src/main/assets/web"
+CACHE = HERE / ".downloads"
+
+FRUITJUICE = "a34c5e21ef39c25bbe285b08ffc3f2b833ff3266"
+PAGE = ["index.html", "app.js", "worker.js", "inapp.js", "pipe.js", "examples.js", "browser.py"]
+PAGE_URL = "https://raw.githubusercontent.com/jdeast/FruitJuice/%s/docs/python/%s"
+
+PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/"
+CODEMIRROR = "https://cdn.jsdelivr.net/npm/codemirror@5.65.21/"
+# file in the app => (where it comes from, its sha256)
+PINNED = {
+    "pyodide/pyodide.mjs": (PYODIDE + "pyodide.mjs", "1bb8cc14f9405aaa7cd4e00c12edd0a8539de9cc026618d6ee5a9663f367dc70"),
+    "pyodide/pyodide.asm.mjs": (PYODIDE + "pyodide.asm.mjs", "22514b8be6980e28a02c8b1d6387ce8dfe666fc4edf8d547cff5dce29ff4d972"),
+    "pyodide/pyodide.asm.wasm": (PYODIDE + "pyodide.asm.wasm", "e14d49ceca9b4a0e274ea918f3a898de2d3880b6e5573a6cfe1a2267ecc70329"),
+    "pyodide/python_stdlib.zip": (PYODIDE + "python_stdlib.zip", "2bd3394a145bfbbe5bbc9d9d6ab9136abbb986c6fef6c142b3a2962227aa5c28"),
+    "pyodide/pyodide-lock.json": (PYODIDE + "pyodide-lock.json", "5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010"),
+    "pyodide/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl": (
+        PYODIDE + "numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl", "a292c1f5d7d8a2208cd5e94fc467604c131cabcd2fc14fed6eefde121e7fabdf"),
+    "codemirror/codemirror.css": (CODEMIRROR + "lib/codemirror.css", "eb494ea972d2661ef86f7f6ac656dd6786d721e49c9c1b46e1eb967e4b6f9bf3"),
+    "codemirror/codemirror.js": (CODEMIRROR + "lib/codemirror.js", "e98aac5ffa07bae58acd4ff07c4293059f8921c0ae0eba506929d8c6f41c9288"),
+    "codemirror/python.js": (CODEMIRROR + "mode/python/python.js", "19a59ca387addb04e95002c9adbe2b8c231427ce49369ac537107e3088a6947c"),
+}
+
+CONFIG = """// Written by android/get_web.py in the pyncraft repository.
+export const APP = true;
+export const PYODIDE = new URL("./pyodide/", import.meta.url).href;
+export const PYNCRAFT = new URL("./pyncraft.zip", import.meta.url).href;
+"""
+
+
+def download(url):
+    with urllib.request.urlopen(url, timeout=120) as r:
+        return r.read()
+
+
+def pinned(url, sha):
+    kept = CACHE / sha
+    if kept.exists():
+        return kept.read_bytes()
+    data = download(url)
+    found = hashlib.sha256(data).hexdigest()
+    if found != sha:
+        raise SystemExit("%s\n  has changed: expected sha256 %s\n  and got %s" % (url, sha, found))
+    CACHE.mkdir(exist_ok=True)
+    kept.write_bytes(data)
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--page", type=pathlib.Path, help="a FruitJuice checkout to take the page from")
+    options = parser.parse_args()
+
+    if WEB.exists():
+        shutil.rmtree(WEB)
+    for name, (url, sha) in PINNED.items():
+        target = WEB / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(pinned(url, sha))
+
+    for name in PAGE:
+        data = ((options.page / "docs/python" / name).read_bytes() if options.page
+                else download(PAGE_URL % (FRUITJUICE, name)))
+        if name == "index.html":
+            text = data.decode("utf-8")
+            text, n = re.subn(r"https://cdn\.jsdelivr\.net/npm/codemirror@[\d.]+/(?:lib|mode/python)/", "codemirror/", text)
+            text = re.sub(r' integrity="[^"]*" crossorigin="anonymous"', "", text)
+            if n != 3 or "https://" in text:
+                raise SystemExit("index.html is not as expected; it would still load something from the network")
+            data = text.encode("utf-8")
+        (WEB / name).write_bytes(data)
+    (WEB / "config.js").write_text(CONFIG, encoding="utf-8", newline="\n")
+
+    # The library as it is in this checkout.
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
+        for file in sorted((HERE.parent / "pyncraft").glob("*.py")):
+            z.write(file, "pyncraft/" + file.name)
+    (WEB / "pyncraft.zip").write_bytes(packed.getvalue())
+
+    size = sum(f.stat().st_size for f in WEB.rglob("*") if f.is_file())
+    print("%s: %.1f MB" % (WEB, size / 1e6))
+
+
+if __name__ == "__main__":
+    main()

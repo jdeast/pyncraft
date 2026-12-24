@@ -1,0 +1,22 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace "io.github.jdeast.fruitjuice"
+    compileSdk 34
+    defaultConfig {
+        // Hard to change once people have the app.
+        applicationId "io.github.jdeast.pyncraft"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "0.1"
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
+    lint { abortOnError true; checkReleaseBuilds false }
+}
+
+// Without these the app would build and open an empty window.
+tasks.register("checkWeb") {
+    doLast { if (!file("src/main/assets/web/index.html").exists()) throw new GradleException("First run: python android/get_web.py") }
+}
+preBuild.dependsOn "checkWeb"

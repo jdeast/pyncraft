@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A block with a prompt on it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">
+    <path android:fillColor="#F1F4EE" android:pathData="M12,0h72a12,12 0,0 1,12 12v72a12,12 0,0 1,-12 12h-72a12,12 0,0 1,-12 -12v-72a12,12 0,0 1,12 -12z"/>
+    <path android:fillColor="#7CBF5A" android:pathData="M48,14l32,16l-32,16l-32,-16z"/>
+    <path android:fillColor="#2F7A2B" android:pathData="M16,30l32,16v36l-32,-16z"/>
+    <path android:fillColor="#1D4F1B" android:pathData="M80,30l-32,16v36l32,-16z"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M23,44l8,10l-8,3M35,64l7,3.5"/>
+</vector>
