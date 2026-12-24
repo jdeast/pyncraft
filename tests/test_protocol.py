@@ -326,7 +326,7 @@ def pictures(conn):
     from base64 import b64decode
     out = {}
     for line in conn.lines:
-        x, y, z, facing, data = line[len("world.setPicture("):-1].split(",")
+        x, y, z, facing, data, locked = line[len("world.setPicture("):-1].split(",")
         out[int(x), int(y), int(z), facing] = b64decode(data)
     return out
 
@@ -348,6 +348,15 @@ def test_a_wide_picture_reads_from_left_to_right(conn, facing, second):
     sent = pictures(mc.conn)
     assert sent[(5, 70, 5, facing)] == bytes(red) * 128 * 128
     assert sent[second + (facing,)] == bytes(blue) * 128 * 128
+
+
+def test_a_picture_is_locked_unless_asked_otherwise(conn):
+    mc = world_with(conn)
+    mc.conn = Recorder()
+    dots = [[(0, 0, 0)] * 128] * 128
+    mc.setPicture(0, 70, 0, "NORTH", dots)
+    mc.setPicture(0, 70, 0, "NORTH", dots, locked=False)
+    assert [line[:-1].split(",")[-1] for line in mc.conn.lines] == ["true", "false"]
 
 
 def test_a_high_picture_goes_down_from_the_top(conn):

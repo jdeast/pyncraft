@@ -711,8 +711,9 @@ class Minecraft:
         text = [quote(str(s), safe=" ") for s in (title, author, *pages)]
         self.conn.send(b"world.setBook", x, y, z, slot, text)
 
-    def setPicture(self, x:int, y:int, z:int, facing:str, picture, wide:int=1, high:int=1) -> None:
-        """Hang a picture on a wall (x,y,z,facing,picture,[wide,high])
+    def setPicture(self, x:int, y:int, z:int, facing:str, picture, wide:int=1, high:int=1,
+                   locked:bool=True) -> None:
+        """Hang a picture on a wall (x,y,z,facing,picture,[wide,high,locked])
 
         For example, on a wall whose front you see looking north:
             mc.setPicture(0, 70, 0, "SOUTH", "cat.png", 3, 2)
@@ -722,6 +723,9 @@ class Minecraft:
         It covers wide by high blocks, and is stretched to fit. There must be a
         solid block behind every part. Hanging another picture in the same
         place replaces the first.
+
+        Nobody can knock the picture down, unless locked is False. To take one
+        down, hang it again with locked=False and break it.
 
         picture is the name of an image file, or a Pillow image; both need the
         Pillow package. Without it, picture can be a list of rows, each a list
@@ -765,7 +769,8 @@ class Minecraft:
         for j in range(high):
             for i in range(wide):
                 tile = b"".join(data[3 * (w * (128 * j + r) + 128 * i):][:384] for r in range(128))
-                self.conn.send(b"world.setPicture", x + i * dx, y - j, z + i * dz, facing, b64encode(tile).decode())
+                self.conn.send(b"world.setPicture", x + i * dx, y - j, z + i * dz, facing, b64encode(tile).decode(),
+                               "true" if locked else "false")
 
     def getEntities(self, x1:int, y1:int, z1:int, x2:int, y2:int, z2:int, entityType:str="") -> list:
         """Everything alive or lying about in a region => [(id, type, Vec3)]
