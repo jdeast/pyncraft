@@ -76,7 +76,7 @@ public class BridgeService extends Service implements Web.Host, Page.Screen {
     void toWindow(ViewGroup window) {
         if (page == null) {
             page = new Page(this, this);
-            floating = new Floating(this, page);
+            floating = new Floating(this, page, this::close);
         }
         floating.hide();
         page.putIn(window);
@@ -118,10 +118,13 @@ public class BridgeService extends Service implements Web.Host, Page.Screen {
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         if (i != null && STOP.equals(i.getAction())) {
-            stopSelf();
-            MainActivity.close();
+            close();
         }
         return START_NOT_STICKY;
+    }
+    private void close() {
+        stopSelf();
+        MainActivity.close();
     }
     @Override public void onDestroy() {
         running = false;

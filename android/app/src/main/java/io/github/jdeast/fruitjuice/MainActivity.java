@@ -86,7 +86,7 @@ public class MainActivity extends Activity {
     private void toMinecraft() {
         if (Floating.allowed(this)) { minecraft(); return; }
         new AlertDialog.Builder(this).setTitle("Float over Minecraft")
-                .setMessage("Pyncraft can stay on top of Minecraft as a small button, so there is no need for a split screen. Tap the button to see your program, and again to put it away.\n\n"
+                .setMessage("Pyncraft can stay on top of Minecraft as a small button, so there is no need for a split screen. Tap the button to see your program, and again to put it away. To close Pyncraft, drag the button onto the cross at the bottom.\n\n"
                         + "Android asks you to allow this once. On the next screen, find Pyncraft, turn it on, and come back.")
                 .setPositiveButton("Next", (d, w) -> {
                     try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); }

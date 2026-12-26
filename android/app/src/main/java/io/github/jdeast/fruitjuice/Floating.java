@@ -12,17 +12,20 @@ import android.widget.*;
 /**
  * A button over Minecraft, and the page in a panel beside it. Minecraft keeps the whole screen, so
  * it has no reason to start again, and nothing of Android's is in front of its own buttons.
+ * Dragging the button onto the cross at the bottom closes the app.
  */
 final class Floating {
     private final Context context;
     private final WindowManager windows;
     private final Page page;
     private final SharedPreferences kept;
+    private final Runnable close;
     private final int size, slop;
 
     private final FrameLayout panel;
     private final ImageView button;
-    private final WindowManager.LayoutParams panelAt = window(), buttonAt = window();
+    private final TextView cross;
+    private final WindowManager.LayoutParams panelAt = window(), buttonAt = window(), crossAt = window();
     private boolean shown, open;
     /** Where the button was left: which side, and how far down, from 0 to 1. */
     private boolean right;
@@ -30,9 +33,10 @@ final class Floating {
 
     static boolean allowed(Context c) { return Settings.canDrawOverlays(c); }
 
-    Floating(Service service, Page page) {
+    Floating(Service service, Page page, Runnable close) {
         this.context = service;
         this.page = page;
+        this.close = close;
         windows = service.getSystemService(WindowManager.class);
         kept = service.getSharedPreferences("floating", Context.MODE_PRIVATE);
         right = kept.getBoolean("right", true);
@@ -60,6 +64,16 @@ final class Floating {
         button = button(service);
         button.setOnTouchListener(new Drag());
         buttonAt.width = buttonAt.height = size;
+
+        cross = new TextView(service);
+        cross.setText("\u2715");
+        cross.setTextSize(28);
+        cross.setTextColor(Color.WHITE);
+        cross.setGravity(Gravity.CENTER);
+        cross.setContentDescription("Close Pyncraft");
+        cross.setVisibility(View.GONE);
+        crossAt.width = crossAt.height = size * 3 / 2;
+        crossAt.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
     }
 
     static int dp(Context c, int n) { return Math.round(n * c.getResources().getDisplayMetrics().density); }
@@ -101,8 +115,10 @@ final class Floating {
         place();
         try {
             windows.addView(panel, panelAt);
+            windows.addView(cross, crossAt);
             windows.addView(button, buttonAt);          // the later one is in front
         } catch (WindowManager.BadTokenException | SecurityException e) {
+            remove(cross);
             remove(panel);
             return;
         }
@@ -113,6 +129,7 @@ final class Floating {
         if (!shown) return;
         shown = open = false;
         remove(button);
+        remove(cross);
         remove(panel);
     }
     private void remove(View v) { if (v.isAttachedToWindow() || v.getWindowToken() != null || v.getParent() != null) windows.removeViewImmediate(v); }
@@ -171,7 +188,34 @@ final class Floating {
         else buttonAt.y = panelAt.y - size;
     }
 
-    /** A tap opens or closes; anything longer moves the button, which then goes to the nearest side. */
+    /** Shows the cross, in the middle at the bottom, for as long as the button is being moved. */
+    private void cross(boolean yes) {
+        cross.setVisibility(yes ? View.VISIBLE : View.GONE);
+        if (!yes) return;
+        Point room = room();
+        crossAt.x = (room.x - crossAt.width) / 2;
+        crossAt.y = room.y - crossAt.height - size / 2;
+        windows.updateViewLayout(cross, crossAt);
+    }
+
+    /** Whether the button is on the cross, or below it. The cross turns red to say so. */
+    private boolean onCross() {
+        int across = buttonAt.x + size / 2 - crossAt.x - crossAt.width / 2;
+        int above = crossAt.y + crossAt.height / 2 - buttonAt.y - size / 2;
+        // One pushed too far, off the bottom, was meant for it too.
+        boolean on = Math.hypot(across, Math.max(0, above)) < crossAt.width * 0.75;
+        GradientDrawable round = new GradientDrawable();
+        round.setShape(GradientDrawable.OVAL);
+        round.setColor(on ? 0xFFC62828 : 0xCC333333);
+        round.setStroke(dp(context, 2), Color.WHITE);
+        cross.setBackground(round);
+        return on;
+    }
+
+    /**
+     * A tap opens or closes. Anything longer moves the button, which then goes to the nearest side,
+     * or closes the app if it was left on the cross.
+     */
     private final class Drag implements View.OnTouchListener {
         private float fromX, fromY;
         private int x, y;
@@ -188,13 +232,18 @@ final class Floating {
                 case MotionEvent.ACTION_MOVE:
                     float dx = e.getRawX() - fromX, dy = e.getRawY() - fromY;
                     if (!moving && Math.hypot(dx, dy) < slop) return true;
+                    if (!moving) cross(true);
                     moving = true;
                     buttonAt.x = x + Math.round(dx);
                     buttonAt.y = y + Math.round(dy);
                     windows.updateViewLayout(button, buttonAt);
+                    onCross();
                     return true;
                 case MotionEvent.ACTION_UP:
                     if (!moving) { open(!open); return true; }
+                    cross(false);
+                    // Not from in here: it takes this button away.
+                    if (onCross()) { v.post(close); return true; }
                     Point room = room();
                     right = buttonAt.x + size / 2 > room.x / 2;
                     if (!open || room.x > room.y) down = Math.max(0, Math.min(1, buttonAt.y / (float) (room.y - size)));
@@ -203,6 +252,7 @@ final class Floating {
                     update();
                     return true;
                 case MotionEvent.ACTION_CANCEL:
+                    cross(false);
                     place();
                     update();
                     return true;
