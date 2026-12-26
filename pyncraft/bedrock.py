@@ -214,9 +214,10 @@ class Game:
             writer.close()
             return
         if self.ws is not None:
-            log("Another game tried to connect; one at a time.")
-            writer.close()
-            return
+            # One at a time, and the newest: Minecraft can drop a connection
+            # without a word, and whoever typed /connect meant it.
+            log("Minecraft has connected again; the last connection is closed.")
+            self._drop()
         self.ws = ws
         log("Minecraft is connected. Say  test  in the game's chat to try it.")
         try:
@@ -230,12 +231,17 @@ class Game:
         except ConnectionError:
             pass
         finally:
-            self.ws = None
-            for reply in self.waiting.values():
-                if not reply.done():
-                    reply.set_exception(ConnectionResetError())
-            writer.close()
-            log("Minecraft has disconnected.")
+            if self.ws is ws:
+                self._drop()
+                log("Minecraft has disconnected.")
+
+    def _drop(self):
+        """Hang up on the game, and tell whoever is waiting for it."""
+        self.ws.writer.close()
+        self.ws = None
+        for reply in self.waiting.values():
+            if not reply.done():
+                reply.set_exception(ConnectionResetError())
 
     def _received(self, message):
         header, body = message.get("header", {}), message.get("body", {})

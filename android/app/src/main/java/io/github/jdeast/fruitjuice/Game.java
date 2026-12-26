@@ -92,7 +92,9 @@ final class Game {
     /** Talks to the game until it goes. */
     void serve(WebSocket mine) throws IOException {
         synchronized (this) {
-            if (ws != null) return;         // one at a time
+            // One at a time, and the newest: Minecraft can drop a connection without a word, and
+            // whoever typed /connect meant it.
+            if (ws != null) drop();
             ws = mine;
         }
         listener.connected(true);
@@ -102,11 +104,20 @@ final class Game {
                 try { received(Json.map(Json.parse(text))); } catch (IllegalArgumentException e) { /* not for us */ }
             }
         } finally {
-            ws = null;
-            mine.close();
-            for (CompletableFuture<Map<String, Object>> f : waiting.values()) f.completeExceptionally(new Refused("the game has disconnected"));
-            listener.connected(false);
+            boolean last;
+            synchronized (this) {
+                last = ws == mine;
+                if (last) drop();
+            }
+            if (last) listener.connected(false);
         }
+    }
+
+    /** Hangs up on the game, and tells whoever is waiting for it. */
+    private void drop() {
+        ws.close();
+        ws = null;
+        for (CompletableFuture<Map<String, Object>> f : waiting.values()) f.completeExceptionally(new Refused("the game has disconnected"));
     }
 
     void close() { WebSocket w = ws; if (w != null) w.close(); }

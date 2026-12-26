@@ -181,6 +181,30 @@ def test_pyncraft_works_as_it_is(bridge):
     assert 'tellraw @a {"rawtext": [{"text": "Hello, \\"you\\""}]}' in bridge.commands
 
 
+def test_the_newest_game_wins(bridge, capsys):
+    """Minecraft can drop its connection without a word. The next /connect was
+    then turned away, because the bridge believed it still had the first."""
+    async def again():
+        newer = PretendGame()
+        newer.task = asyncio.ensure_future(newer.play(bridge.ports[0]))
+        for _ in range(200):
+            if newer.subscribed or newer.task.done():
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)            # for the first to have been hung up on
+        return newer
+
+    newer = bridge.on_loop(again())
+    mc = connect(bridge)
+    before = len(bridge.commands)
+    mc.setBlock(1, 2, 3, "GOLD_BLOCK")
+    assert mc.getBlock(1, 2, 3) == "GOLD_BLOCK"
+    assert "setblock 1 2 3 gold_block" in newer.commands
+    assert len(bridge.commands) == before
+    assert "Fail" not in capsys.readouterr().err
+    bridge.on_loop(asyncio.sleep(0, newer.task.cancel()))
+
+
 def test_blocks_face_the_way_they_are_told(bridge, capsys):
     mc = connect(bridge)
     mc.setBlock(1, 2, 3, "OAK_STAIRS", "NORTH")
