@@ -83,7 +83,7 @@ jobs:
         if: steps.look.outputs.new == 'yes'
         run: |
           source=android/app/src/main/java/io/github/jdeast/fruitjuice
-          javac --release 11 -encoding UTF-8 -d classes $(ls $source/*.java | grep -v -e MainActivity -e BridgeService) android/desktop/*.java
+          javac --release 11 -encoding UTF-8 -d classes $(grep -L "^import android" $source/*.java) android/desktop/*.java
           node android/desktop/smoke.mjs classes android/app/src/main/assets/web
 
       - uses: actions/upload-pages-artifact@v3
