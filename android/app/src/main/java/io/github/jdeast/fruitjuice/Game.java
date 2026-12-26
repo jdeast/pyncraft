@@ -27,6 +27,8 @@ final class Game {
 
     /** Block => which of its Blocks.ways worked. */
     final Map<String, Integer> ways = new ConcurrentHashMap<>();
+    /** Player => the last call that set their health. */
+    final Map<String, Object> healths = new ConcurrentHashMap<>();
     final Set<Session> sessions = ConcurrentHashMap.newKeySet();
     final ScheduledExecutorService clock = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "timeouts");

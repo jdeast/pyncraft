@@ -17,6 +17,11 @@ final class Session {
     static final int MAX_READ = 10_000;
     /** Ten hearts, or ten drumsticks. */
     private static final int FULL = 20;
+    /**
+     * Healing starts a moment after /effect, and may go on for a second. Damage done before it
+     * ends is healed again.
+     */
+    private static final int HEALING_MS = 1200;
     private static final ExecutorService POOL = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "retry");
         t.setDaemon(true);
@@ -122,8 +127,13 @@ final class Session {
                 // then take off the rest. Magic goes through armor.
                 String who = who(a, 1);
                 int hurt = FULL - Math.min(FULL, Math.max(0, whole(rest(a, 1)[0])));
+                Object latest = new Object();
+                game.healths.put(who, latest);
                 CompletableFuture<?> heal = game.command("effect " + who + " instant_health 1 10 true");
-                return hurt == 0 ? heal : CompletableFuture.allOf(heal, game.command("damage " + who + " " + hurt + " magic"));
+                return hurt == 0 ? heal : heal.thenCompose(ok -> later(HEALING_MS)).thenCompose(ok ->
+                    // Unless it has been set again since: hurting twice could kill.
+                    game.healths.get(who) == latest ? game.command("damage " + who + " " + hurt + " magic")
+                                                    : CompletableFuture.completedFuture(null));
             }
             case "player.setFoodLevel": {
                 String who = who(a, 1);
@@ -143,6 +153,13 @@ final class Session {
             case "events.clear": chats.clear(); return CompletableFuture.completedFuture(null);
             default: return null;
         }
+    }
+
+    /** Done after a while, on a thread that may wait for room to send a command. */
+    private CompletableFuture<Void> later(int ms) {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        game.clock.schedule(() -> POOL.execute(() -> done.complete(null)), ms, TimeUnit.MILLISECONDS);
+        return done;
     }
 
     /**

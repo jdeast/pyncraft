@@ -16,6 +16,7 @@ import shutil
 import struct
 import subprocess
 import threading
+import time
 
 import pytest
 
@@ -57,6 +58,7 @@ class Client:
 class PretendGame:
     def __init__(self):
         self.blocks, self.commands, self.subscribed = {}, [], False
+        self.health, self.healed_at = 20, 0
 
     async def play(self, port):
         self.ws = await Client.open(port)
@@ -88,6 +90,11 @@ class PretendGame:
                 return -1, {"statusMessage": "Cannot test for block outside of the world"}
             if self.blocks.get(tuple(map(int, w[1:4])), "air") != w[4]:
                 return -2147352576, {"statusMessage": "The block at 1,2,3 is Block of Gold (expected: Air)."}
+        # Healing goes on for a while, and undoes whatever happens meanwhile.
+        if w[0] == "effect" and w[2] == "instant_health":
+            self.health, self.healed_at = 20, time.monotonic() + 1
+        if w[0] == "damage" and time.monotonic() > self.healed_at:
+            self.health -= int(w[2])
         if w[0] == "querytarget":
             return 0, {"details": json.dumps([{"position": {"x": 1.5, "y": 65.62, "z": -3.5}, "yRot": -90.0}])}
         if w[0] == "list":
@@ -209,12 +216,21 @@ def test_moving_somebody_waits_for_who_it_is(bridge):
 
 def test_health_is_healing_and_then_hurting(bridge, capsys):
     mc = connect(bridge)
-    for health in (5, 20, 99, 0, 12.5):
+    for health, left in ((5, 5), (99, 20), (12.5, 13), (0, 0)):
+        mc.player.setHealth(health)
+        mc.getHeight(0, 0)
+        assert bridge.health == left
+    assert "damage @s 15 magic" in bridge.commands
+    assert "Fail" not in capsys.readouterr().err
+
+
+def test_only_the_last_health_counts(bridge, capsys):
+    mc = connect(bridge)
+    for health in (5, 3, 8):
         mc.player.setHealth(health)
     mc.getHeight(0, 0)
-    heal = "effect @s instant_health 1 10 true"
-    assert [c for c in bridge.commands if c.startswith(("effect", "damage"))] == [
-        heal, "damage @s 15 magic", heal, heal, heal, "damage @s 20 magic", heal, "damage @s 7 magic"]
+    assert bridge.health == 8
+    assert [c for c in bridge.commands if c.startswith("damage")] == ["damage @s 12 magic"]
     assert "Fail" not in capsys.readouterr().err
 
 

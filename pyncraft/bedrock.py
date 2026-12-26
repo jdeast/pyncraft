@@ -44,6 +44,9 @@ MAX_READ = 10_000
 TIMEOUT = 10
 # Ten hearts, or ten drumsticks.
 FULL = 20
+# Healing starts a moment after /effect, and may go on for a second. Damage done
+# before it ends is healed again.
+HEALING = 1.2
 # /querytarget gives the height of a player's eyes, not of their feet.
 EYE_HEIGHT = 1.62
 
@@ -169,6 +172,7 @@ class Game:
         self.room = asyncio.Semaphore(MAX_WAITING)
         self.sessions = set()
         self.ways = {}          # block => which of its facings() worked
+        self.healths = {}       # player => the last call that set their health
         self.logfile = logfile
 
     def note(self, way, text):
@@ -566,9 +570,13 @@ class Session:
         the way, and then take off the rest. Magic goes through armor."""
         who, (health,) = self.who(args, 1)
         hurt = FULL - min(FULL, max(0, whole(health)))
-        # Sent together, or the next one could heal between the two.
-        lines = ["effect %s instant_health 1 10 true" % who] + ["damage %s %d magic" % (who, hurt)] * (hurt > 0)
-        await asyncio.gather(*map(self.game.command, lines))
+        latest = self.game.healths[who] = object()
+        await self.game.command("effect %s instant_health 1 10 true" % who)
+        if hurt:
+            await asyncio.sleep(HEALING)
+            # Unless it has been set again since: hurting twice could kill.
+            if self.game.healths[who] is latest:
+                await self.game.command("damage %s %d magic" % (who, hurt))
 
     async def do_player_setFoodLevel(self, *args):
         who, (food,) = self.who(args, 1)
