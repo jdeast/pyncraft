@@ -42,6 +42,11 @@ MAX_BLOCKS = 1_000_000
 # Reading is one question per block, a few hundred a second.
 MAX_READ = 10_000
 TIMEOUT = 10
+# Ten hearts, or ten drumsticks.
+FULL = 20
+# Healing starts a moment after /effect, and may go on for a second. Damage done
+# before it ends is healed again.
+HEALING = 1.2
 # /querytarget gives the height of a player's eyes, not of their feet.
 EYE_HEIGHT = 1.62
 
@@ -167,6 +172,7 @@ class Game:
         self.room = asyncio.Semaphore(MAX_WAITING)
         self.sessions = set()
         self.ways = {}          # block => which of its facings() worked
+        self.healths = {}       # player => the last call that set their health
         self.logfile = logfile
 
     def note(self, way, text):
@@ -377,6 +383,11 @@ def shown_name(text):
     return SHOWN_AS.get(name, name)
 
 
+def whole(number):
+    """To the nearest, with halves going up, as in Java."""
+    return math.floor(float(number) + 0.5)
+
+
 class Session:
     """One connected script. do_ commands say nothing unless they fail, as in
     FruitJuice; get_ commands always answer."""
@@ -553,6 +564,25 @@ class Session:
         x, y, z = map(float, along)
         await self.game.command("tp %s ~ ~ ~ %.2f %.2f" % (
             who, math.degrees(math.atan2(-x, z)), math.degrees(-math.atan2(y, math.hypot(x, z)))))
+
+    async def do_player_setHealth(self, *args):
+        """Bedrock can neither set nor read it, only heal and hurt. So heal all
+        the way, and then take off the rest. Magic goes through armor."""
+        who, (health,) = self.who(args, 1)
+        hurt = FULL - min(FULL, max(0, whole(health)))
+        latest = self.game.healths[who] = object()
+        await self.game.command("effect %s instant_health 1 10 true" % who)
+        if hurt:
+            await asyncio.sleep(HEALING)
+            # Unless it has been set again since: hurting twice could kill.
+            if self.game.healths[who] is latest:
+                await self.game.command("damage %s %d magic" % (who, hurt))
+
+    async def do_player_setFoodLevel(self, *args):
+        who, (food,) = self.who(args, 1)
+        if whole(food) < FULL:
+            raise Refused("Bedrock can only fill food all the way up, which is %d" % FULL)
+        await self.game.command("effect %s saturation 1 20 true" % who)
 
     async def do_player_sendTitle(self, *args):
         who, (title, sub, fade_in, stay, fade_out) = self.who(args, 5)

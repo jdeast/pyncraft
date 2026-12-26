@@ -15,6 +15,13 @@ final class Session {
 
     /** Reading is one question per block, a few hundred a second. */
     static final int MAX_READ = 10_000;
+    /** Ten hearts, or ten drumsticks. */
+    private static final int FULL = 20;
+    /**
+     * Healing starts a moment after /effect, and may go on for a second. Damage done before it
+     * ends is healed again.
+     */
+    private static final int HEALING_MS = 1200;
     private static final ExecutorService POOL = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "retry");
         t.setDaemon(true);
@@ -115,6 +122,24 @@ final class Session {
                 return game.command(String.format(Locale.US, "tp %s ~ ~ ~ %.2f %.2f", who,
                         Math.toDegrees(Math.atan2(-x, z)), Math.toDegrees(-Math.atan2(y, Math.hypot(x, z)))));
             }
+            case "player.setHealth": {
+                // Bedrock can neither set nor read it, only heal and hurt. So heal all the way, and
+                // then take off the rest. Magic goes through armor.
+                String who = who(a, 1);
+                int hurt = FULL - Math.min(FULL, Math.max(0, whole(rest(a, 1)[0])));
+                Object latest = new Object();
+                game.healths.put(who, latest);
+                CompletableFuture<?> heal = game.command("effect " + who + " instant_health 1 10 true");
+                return hurt == 0 ? heal : heal.thenCompose(ok -> later(HEALING_MS)).thenCompose(ok ->
+                    // Unless it has been set again since: hurting twice could kill.
+                    game.healths.get(who) == latest ? game.command("damage " + who + " " + hurt + " magic")
+                                                    : CompletableFuture.completedFuture(null));
+            }
+            case "player.setFoodLevel": {
+                String who = who(a, 1);
+                if (whole(rest(a, 1)[0]) < FULL) throw new Refused("Bedrock can only fill food all the way up, which is " + FULL);
+                return game.command("effect " + who + " saturation 1 20 true");
+            }
             case "player.sendTitle": {
                 String who = who(a, 5);
                 a = rest(a, 5);
@@ -128,6 +153,13 @@ final class Session {
             case "events.clear": chats.clear(); return CompletableFuture.completedFuture(null);
             default: return null;
         }
+    }
+
+    /** Done after a while, on a thread that may wait for room to send a command. */
+    private CompletableFuture<Void> later(int ms) {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        game.clock.schedule(() -> POOL.execute(() -> done.complete(null)), ms, TimeUnit.MILLISECONDS);
+        return done;
     }
 
     /**
@@ -296,6 +328,7 @@ final class Session {
         if (Double.isNaN(d) || Math.abs(d) > 1e8) throw new Refused("that number is too big: " + s.trim());
         return d;
     }
+    private static int whole(String s) throws Refused { return (int) Math.floor(number(s) + 0.5); }
     private static int floor(String s) throws Refused { return (int) Math.floor(number(s)); }
     private static int[] at(String[] a, int i) throws Refused { return new int[]{floor(a[i]), floor(a[i + 1]), floor(a[i + 2])}; }
 
