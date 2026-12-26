@@ -42,6 +42,8 @@ MAX_BLOCKS = 1_000_000
 # Reading is one question per block, a few hundred a second.
 MAX_READ = 10_000
 TIMEOUT = 10
+# Ten hearts, or ten drumsticks.
+FULL = 20
 # /querytarget gives the height of a player's eyes, not of their feet.
 EYE_HEIGHT = 1.62
 
@@ -377,6 +379,11 @@ def shown_name(text):
     return SHOWN_AS.get(name, name)
 
 
+def whole(number):
+    """To the nearest, with halves going up, as in Java."""
+    return math.floor(float(number) + 0.5)
+
+
 class Session:
     """One connected script. do_ commands say nothing unless they fail, as in
     FruitJuice; get_ commands always answer."""
@@ -553,6 +560,21 @@ class Session:
         x, y, z = map(float, along)
         await self.game.command("tp %s ~ ~ ~ %.2f %.2f" % (
             who, math.degrees(math.atan2(-x, z)), math.degrees(-math.atan2(y, math.hypot(x, z)))))
+
+    async def do_player_setHealth(self, *args):
+        """Bedrock can neither set nor read it, only heal and hurt. So heal all
+        the way, and then take off the rest. Magic goes through armor."""
+        who, (health,) = self.who(args, 1)
+        hurt = FULL - min(FULL, max(0, whole(health)))
+        # Sent together, or the next one could heal between the two.
+        lines = ["effect %s instant_health 1 10 true" % who] + ["damage %s %d magic" % (who, hurt)] * (hurt > 0)
+        await asyncio.gather(*map(self.game.command, lines))
+
+    async def do_player_setFoodLevel(self, *args):
+        who, (food,) = self.who(args, 1)
+        if whole(food) < FULL:
+            raise Refused("Bedrock can only fill food all the way up, which is %d" % FULL)
+        await self.game.command("effect %s saturation 1 20 true" % who)
 
     async def do_player_sendTitle(self, *args):
         who, (title, sub, fade_in, stay, fade_out) = self.who(args, 5)

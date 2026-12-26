@@ -207,6 +207,29 @@ def test_moving_somebody_waits_for_who_it_is(bridge):
     assert 'tp "alex" 1.000 2.000 3.000' in bridge.commands
 
 
+def test_health_is_healing_and_then_hurting(bridge, capsys):
+    mc = connect(bridge)
+    for health in (5, 20, 99, 0, 12.5):
+        mc.player.setHealth(health)
+    mc.getHeight(0, 0)
+    heal = "effect @s instant_health 1 10 true"
+    assert [c for c in bridge.commands if c.startswith(("effect", "damage"))] == [
+        heal, "damage @s 15 magic", heal, heal, heal, "damage @s 20 magic", heal, "damage @s 7 magic"]
+    assert "Fail" not in capsys.readouterr().err
+
+
+def test_food_can_only_be_filled(bridge, capsys):
+    mc = connect(bridge)
+    mc.player.setFoodLevel(20)
+    mc.getHeight(0, 0)
+    assert "effect @s saturation 1 20 true" in bridge.commands
+    assert "Fail" not in capsys.readouterr().err
+    mc.player.setFoodLevel(3)
+    mc.getHeight(0, 0)
+    assert "can only fill food" in capsys.readouterr().err
+    assert len([c for c in bridge.commands if c.startswith("effect")]) == 1
+
+
 def test_looking_along_a_vector(bridge):
     mc = connect(bridge)
     mc.player.setDirection(-1, 0, 0)
