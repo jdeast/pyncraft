@@ -273,10 +273,10 @@ def test_food_can_only_be_filled(bridge, capsys):
 def test_creatures_by_number_and_by_name(bridge):
     mc = connect(bridge)
     for kind, name in [(entity.ENDER_DRAGON, "ender_dragon"), (63, "ender_dragon"), ("ENDER_DRAGON", "ender_dragon"),
-                       (57, "zombie_pigman"), ("villager_v2", "villager_v2"), (120, "villager_v2"), ("warden", "warden")]:
+                       (57, "zombie_pigman"), ("villager_v2", "villager_v2"), (120, "villager"), (27, "zombie_villager"), ("warden", "warden")]:
         mc.spawnEntity(1, 70, -3, kind)
         assert bridge.commands[-1] == "summon %s 1 70 -3" % name
-    for kind, why in [(999, "no creature number 999"), (entity.GIANT, "Bedrock has no GIANT"), ("a pig", "no creature called a pig")]:
+    for kind, why in [(999, "no creature number 999"), (entity.GIANT, "Bedrock cannot spawn GIANT"), (26, "cannot spawn DRAGON_FIREBALL"), ("a pig", "no creature called a pig")]:
         with pytest.raises(RequestError, match=why):
             mc.spawnEntity(1, 70, -3, kind)
 
