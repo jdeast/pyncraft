@@ -50,8 +50,9 @@ HEALING = 1.2
 # /querytarget gives the height of a player's eyes, not of their feet.
 EYE_HEIGHT = 1.62
 
-# Some names that differ; not all of them. Bedrock says so when it does not
-# know one, and that reaches the script.
+# The names that differ, for blocks a name alone can place. They were worked out
+# from Geyser's table for Java 26.3 and Bedrock 1.26.70. Bedrock says so when it
+# does not know a name, and that reaches the script.
 JAVA_TO_BEDROCK = {
     "BRICKS": "brick_block", "SNOW": "snow_layer", "SNOW_BLOCK": "snow",
     "COBWEB": "web", "TERRACOTTA": "hardened_clay", "MELON": "melon_block",
@@ -62,13 +63,59 @@ JAVA_TO_BEDROCK = {
     "DIRT_PATH": "grass_path", "CAVE_AIR": "air", "VOID_AIR": "air",
     "OAK_DOOR": "wooden_door", "REPEATER": "unpowered_repeater",
     "COMPARATOR": "unpowered_comparator",
+    "ACACIA_SIGN": "acacia_standing_sign", "ACACIA_WALL_HANGING_SIGN": "acacia_hanging_sign",
+    "ATTACHED_MELON_STEM": "melon_stem", "ATTACHED_PUMPKIN_STEM": "pumpkin_stem",
+    "BAMBOO_SIGN": "bamboo_standing_sign", "BAMBOO_WALL_HANGING_SIGN": "bamboo_hanging_sign",
+    "BEETROOTS": "beetroot", "BIG_DRIPLEAF_STEM": "big_dripleaf", "BIRCH_SIGN": "birch_standing_sign",
+    "BIRCH_WALL_HANGING_SIGN": "birch_hanging_sign", "CAVE_VINES_PLANT": "cave_vines", "CHAIN": "iron_chain",
+    "CHERRY_SIGN": "cherry_standing_sign", "CHERRY_WALL_HANGING_SIGN": "cherry_hanging_sign",
+    "COBBLESTONE_STAIRS": "stone_stairs", "COPPER_WALL_TORCH": "copper_torch",
+    "CREEPER_WALL_HEAD": "creeper_head", "CRIMSON_SIGN": "crimson_standing_sign",
+    "CRIMSON_WALL_HANGING_SIGN": "crimson_hanging_sign", "DARK_OAK_SIGN": "darkoak_standing_sign",
+    "DARK_OAK_WALL_HANGING_SIGN": "dark_oak_hanging_sign", "DARK_OAK_WALL_SIGN": "darkoak_wall_sign",
+    "DEAD_BUSH": "deadbush", "DRAGON_WALL_HEAD": "dragon_head", "END_STONE_BRICK_STAIRS": "end_brick_stairs",
+    "FLOWERING_AZALEA_LEAVES": "azalea_leaves_flowered", "FROGSPAWN": "frog_spawn", "GRASS": "short_grass",
+    "JUNGLE_SIGN": "jungle_standing_sign", "JUNGLE_WALL_HANGING_SIGN": "jungle_hanging_sign",
+    "KELP_PLANT": "kelp", "LIGHT": "light_block_15",
+    "LIGHT_GRAY_GLAZED_TERRACOTTA": "silver_glazed_terracotta", "MANGROVE_SIGN": "mangrove_standing_sign",
+    "MANGROVE_WALL_HANGING_SIGN": "mangrove_hanging_sign", "NETHER_PORTAL": "portal",
+    "NETHER_QUARTZ_ORE": "quartz_ore", "OAK_BUTTON": "wooden_button", "OAK_FENCE_GATE": "fence_gate",
+    "OAK_PRESSURE_PLATE": "wooden_pressure_plate", "OAK_SIGN": "standing_sign", "OAK_TRAPDOOR": "trapdoor",
+    "OAK_WALL_HANGING_SIGN": "oak_hanging_sign", "OAK_WALL_SIGN": "wall_sign",
+    "PALE_OAK_SIGN": "pale_oak_standing_sign", "PALE_OAK_WALL_HANGING_SIGN": "pale_oak_hanging_sign",
+    "PIGLIN_WALL_HEAD": "piglin_head", "PLAYER_WALL_HEAD": "player_head",
+    "POPLAR_SIGN": "poplar_standing_sign", "POPLAR_WALL_HANGING_SIGN": "poplar_hanging_sign",
+    "PRISMARINE_BRICK_STAIRS": "prismarine_bricks_stairs", "REDSTONE_WALL_TORCH": "redstone_torch",
+    "RED_NETHER_BRICKS": "red_nether_brick", "ROOTED_DIRT": "dirt_with_roots",
+    "SHULKER_BOX": "undyed_shulker_box", "SKELETON_WALL_SKULL": "skeleton_skull",
+    "SMALL_DRIPLEAF": "small_dripleaf_block", "SOUL_WALL_TORCH": "soul_torch",
+    "SPRUCE_SIGN": "spruce_standing_sign", "SPRUCE_WALL_HANGING_SIGN": "spruce_hanging_sign",
+    "STONECUTTER": "stonecutter_block", "STONE_SLAB": "normal_stone_slab",
+    "STONE_STAIRS": "normal_stone_stairs", "TALL_SEAGRASS": "seagrass", "TRIPWIRE": "trip_wire",
+    "TWISTING_VINES_PLANT": "twisting_vines", "WALL_TORCH": "torch", "WARPED_SIGN": "warped_standing_sign",
+    "WARPED_WALL_HANGING_SIGN": "warped_hanging_sign", "WAXED_COPPER_BLOCK": "waxed_copper",
+    "WEEPING_VINES_PLANT": "weeping_vines", "WITHER_SKELETON_WALL_SKULL": "wither_skeleton_skull",
+    "ZOMBIE_WALL_HEAD": "zombie_head",
 }
+# All one block in Bedrock, whose color a command cannot choose.
+JAVA_TO_BEDROCK.update({color + kind: "" for kind in ("_BED", "_BANNER", "_WALL_BANNER") for color in (
+    "WHITE", "ORANGE", "MAGENTA", "LIGHT_BLUE", "YELLOW", "LIME", "PINK", "GRAY",
+    "LIGHT_GRAY", "CYAN", "PURPLE", "BLUE", "BROWN", "GREEN", "RED", "BLACK")})
 
 # Bedrock tells us what a block is by the name on its tooltip, in the game's
 # language. In English most are the Java names with spaces; "Block of Gold" and
 # these are not.
 SHOWN_AS = {
-    "MONSTER_SPAWNER": "SPAWNER", "REDSTONE_DUST": "REDSTONE_WIRE",
+    "MONSTER_SPAWNER": "SPAWNER", "REDSTONE_DUST": "REDSTONE_WIRE", "HAY_BALE": "HAY_BLOCK", "VINES": "VINE",
+    "LAPIS_LAZULI_BLOCK": "LAPIS_BLOCK", "LAPIS_LAZULI_ORE": "LAPIS_ORE", "CHAIN": "IRON_CHAIN", "CROPS": "WHEAT",
+    "DEEPSLATE_LAPIS_LAZULI_ORE": "DEEPSLATE_LAPIS_ORE", "WAXED_BLOCK_OF_COPPER": "WAXED_COPPER_BLOCK",
+    "SMOOTH_QUARTZ_BLOCK": "SMOOTH_QUARTZ", "SMOOTH_STONE_BRICKS": "STONE_BRICKS", "PORTAL": "NETHER_PORTAL",
+    "LIT_FURNACE": "FURNACE", "LIT_BLAST_FURNACE": "BLAST_FURNACE", "LIT_SMOKER": "SMOKER",
+    "LIT_REDSTONE_LAMP": "REDSTONE_LAMP", "LIT_REDSTONE_ORE": "REDSTONE_ORE",
+    "LIT_DEEPSLATE_REDSTONE_ORE": "DEEPSLATE_REDSTONE_ORE", "DAYLIGHT_DETECTOR_INVERTED": "DAYLIGHT_DETECTOR",
+    "POWERED_REPEATER": "REPEATER", "UNPOWERED_REPEATER": "REPEATER", "POWERED_COMPARATOR": "COMPARATOR",
+    "UNPOWERED_COMPARATOR": "COMPARATOR", "WOODEN_DOOR": "OAK_DOOR", "SIGN": "OAK_SIGN", "WALL_SIGN": "OAK_WALL_SIGN",
+    "JIGSAW_BLOCK": "JIGSAW",
 }
 
 
@@ -283,7 +330,12 @@ def block_name(name):
     name = name.strip().upper()
     if not re.fullmatch(r"[A-Z0-9_]+", name):
         raise Refused("there is no block called " + name)
-    return JAVA_TO_BEDROCK.get(name, name.lower())
+    if name.isdigit():
+        raise Refused("blocks go by name, like STONE, and not by number: " + name)
+    found = JAVA_TO_BEDROCK.get(name, name.lower())
+    if not found:
+        raise Refused(name + " cannot be placed in Bedrock by a program")
+    return found
 
 
 DIRECTIONS = ("NORTH", "SOUTH", "EAST", "WEST", "UP", "DOWN")
@@ -301,6 +353,18 @@ def _ways(text, *names):
 FACINGS = [
     ("stairs$", [_ways('"weirdo_direction"=%d', 3, 2, 0, 1)]),
     ("trapdoor$", [_ways('"direction"=%d', 3, 2, 0, 1)]),
+    # Bedrock's own way round for these.
+    ("(^|_)door$", [_ways('"minecraft:cardinal_direction"="%s"', "east", "west", "south", "north")]),
+    ("^small_dripleaf_block$", [_ways('"minecraft:cardinal_direction"="%s"', "west", "east", "north", "south")]),
+    ("(^|_)piston$|^end_rod$", [_ways('"facing_direction"=%d', 3, 2, 4, 5, 1, 0)]),
+    ("^bell$|^decorated_pot$", [_ways('"direction"=%d', 0, 2, 1, 3)]),
+    # The side it hangs on.
+    ("(^|_)torch$", [_ways('"torch_facing_direction"="%s"', "south", "north", "west", "east")]),
+    ("^lever$", [_ways('"lever_direction"="%s"', "north", "south", "east", "west")]),
+    ("coral_wall_fan$", [_ways('"coral_direction"=%d', 2, 3, 1, 0)]),
+    ("^amethyst_cluster$|_amethyst_bud$", [_ways('"minecraft:block_face"="%s"', "north", "south", "east", "west", "up", "down")]),
+    # Not in the block's states.
+    ("shulker_box$", []),
     ("", [_ways('"minecraft:cardinal_direction"="%s"', "north", "south", "east", "west"),
           _ways('"facing_direction"=%d', 2, 3, 5, 4, 1, 0),
           _ways('"minecraft:facing_direction"="%s"', "north", "south", "east", "west", "up", "down"),
@@ -309,14 +373,65 @@ FACINGS = [
 ]
 
 
+# Creatures by the old numbers, which Scratch's list and pyncraft.entity still
+# send, and by Java's names where Bedrock has another. "" is for what Bedrock
+# does not have. The names are those of Bedrock 1.26.71's own language file.
+NUMBERED = {
+    1: "ITEM", 2: "EXPERIENCE_ORB", 3: "AREA_EFFECT_CLOUD", 4: "ELDER_GUARDIAN", 5: "WITHER_SKELETON", 6: "STRAY",
+    7: "EGG", 8: "LEASH_KNOT", 9: "PAINTING", 10: "ARROW", 11: "SNOWBALL", 12: "FIREBALL", 13: "SMALL_FIREBALL",
+    14: "ENDER_PEARL", 15: "EYE_OF_ENDER", 16: "SPLASH_POTION", 17: "EXPERIENCE_BOTTLE", 18: "ITEM_FRAME",
+    19: "WITHER_SKULL", 20: "TNT", 21: "FALLING_BLOCK", 22: "FIREWORK_ROCKET", 23: "HUSK", 24: "SPECTRAL_ARROW",
+    25: "SHULKER_BULLET", 26: "DRAGON_FIREBALL", 27: "ZOMBIE_VILLAGER", 28: "SKELETON_HORSE", 29: "ZOMBIE_HORSE",
+    30: "ARMOR_STAND", 31: "DONKEY", 32: "MULE", 33: "EVOKER_FANGS", 34: "EVOKER", 35: "VEX", 36: "VINDICATOR",
+    37: "ILLUSIONER", 40: "COMMAND_BLOCK_MINECART", 41: "BOAT", 42: "MINECART", 43: "CHEST_MINECART",
+    44: "FURNACE_MINECART", 45: "TNT_MINECART", 46: "HOPPER_MINECART", 47: "SPAWNER_MINECART", 50: "CREEPER",
+    51: "SKELETON", 52: "SPIDER", 53: "GIANT", 54: "ZOMBIE", 55: "SLIME", 56: "GHAST", 57: "ZOMBIFIED_PIGLIN",
+    58: "ENDERMAN", 59: "CAVE_SPIDER", 60: "SILVERFISH", 61: "BLAZE", 62: "MAGMA_CUBE", 63: "ENDER_DRAGON",
+    64: "WITHER", 65: "BAT", 66: "WITCH", 67: "ENDERMITE", 68: "GUARDIAN", 69: "SHULKER", 90: "PIG", 91: "SHEEP",
+    92: "COW", 93: "CHICKEN", 94: "SQUID", 95: "WOLF", 96: "MOOSHROOM", 97: "SNOW_GOLEM", 98: "OCELOT",
+    99: "IRON_GOLEM", 100: "HORSE", 101: "RABBIT", 102: "POLAR_BEAR", 103: "LLAMA", 104: "LLAMA_SPIT",
+    105: "PARROT", 120: "VILLAGER", 200: "END_CRYSTAL",
+}
+CREATURES = {
+    "EXPERIENCE_ORB": "xp_orb", "EXPERIENCE_BOTTLE": "xp_bottle", "THROWN_EXP_BOTTLE": "xp_bottle",
+    "LEASH_HITCH": "leash_knot", "EYE_OF_ENDER": "eye_of_ender_signal", "ENDER_SIGNAL": "eye_of_ender_signal",
+    "PRIMED_TNT": "tnt", "FIREWORK_ROCKET": "fireworks_rocket", "FIREWORK": "fireworks_rocket",
+    "ZOMBIE_VILLAGER": "zombie_villager_v2", "VILLAGER": "villager_v2", "EVOKER_FANGS": "evocation_fang",
+    "EVOKER": "evocation_illager", "MINECART_COMMAND": "command_block_minecart", "MINECART_CHEST": "chest_minecart",
+    "MINECART_FURNACE": "furnace_minecart", "MINECART_TNT": "tnt_minecart", "MINECART_HOPPER": "hopper_minecart",
+    "PIG_ZOMBIE": "zombie_pigman", "ZOMBIFIED_PIGLIN": "zombie_pigman", "MUSHROOM_COW": "mooshroom",
+    "SNOWMAN": "snow_golem", "END_CRYSTAL": "ender_crystal", "TROPICAL_FISH": "tropicalfish",
+    "GIANT": "", "ILLUSIONER": "", "SPECTRAL_ARROW": "", "ITEM_FRAME": "", "SPAWNER_MINECART": "",
+    "MINECART_MOB_SPAWNER": "",
+}
+
+
+def creature(kind):
+    """63, ENDER_DRAGON or ender_dragon => ender_dragon"""
+    name = kind.strip().upper()
+    if name.isdigit():
+        if int(name) not in NUMBERED:
+            raise Refused("there is no creature number " + name)
+        name = NUMBERED[int(name)]
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name):
+        raise Refused("there is no creature called " + kind.strip())
+    found = CREATURES.get(name, name.lower())
+    if not found:
+        raise Refused("Bedrock has no " + name)
+    return found
+
+
 def tables():
     """What the Android app's bridge has to know about Bedrock. It gets these
     from here, so that they are written down once."""
-    return {"names": JAVA_TO_BEDROCK, "shown": SHOWN_AS, "facings": FACINGS}
+    return {"names": JAVA_TO_BEDROCK, "shown": SHOWN_AS, "facings": FACINGS,
+            "numbered": {str(n): name for n, name in NUMBERED.items()}, "creatures": CREATURES}
 
 
 def facings(name, facing):
     facing = facing.strip().upper()
+    if facing.isdigit():
+        return [""]             # block.STONE sends an old data value, which FruitJuice ignores as well
     if facing not in DIRECTIONS:
         raise Refused("a block can face NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing)
     ways = next(ways for pattern, ways in FACINGS if re.search(pattern, name))
@@ -346,7 +461,7 @@ def bedrock_block(block, facing=None):
             fixed.append('"%s_bit"=%s' % (key, value))
         else:
             raise Refused("the state %s does not work in Bedrock" % state)
-    ways = [[w] for w in facings(name, facing)] if facing else [[]]
+    ways = [[w] if w else [] for w in facings(name, facing)] if facing else [[]]
     return name, ["[%s]" % ",".join(fixed + w) if fixed + w else "" for w in ways]
 
 
@@ -460,7 +575,7 @@ class Session:
             raise Refused("choosing which face to attach to does not work in Bedrock")
         await self.place("setblock %d %d %d" % at(x, y, z), at(x, y, z), *bedrock_block(block, facing))
 
-    async def do_world_setBlocks(self, x1, y1, z1, x2, y2, z2, block):
+    async def do_world_setBlocks(self, x1, y1, z1, x2, y2, z2, block, data=None):
         name, ways = bedrock_block(block)
         await asyncio.gather(*[self.place("fill %d %d %d %d %d %d" % b, b[:3], name, ways)
                                for b in boxes(*at(x1, y1, z1), *at(x2, y2, z2))])
@@ -616,9 +731,7 @@ class Session:
         return self.names[int(i)]
 
     async def get_world_spawnEntity(self, x, y, z, kind):
-        if not re.fullmatch(r"[A-Za-z_]+", kind.strip()):
-            raise Refused("Bedrock needs a name like PIG, not " + kind)
-        await self.game.command("summon %s %d %d %d" % (kind.strip().lower(), *at(x, y, z)))
+        await self.game.command("summon %s %d %d %d" % (creature(kind), *at(x, y, z)))
         return -1               # Bedrock does not say which one it made
 
 

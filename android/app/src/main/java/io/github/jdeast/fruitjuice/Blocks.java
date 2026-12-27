@@ -9,7 +9,7 @@ final class Blocks {
     static final int MAX_BLOCKS = 1_000_000;
     private static final List<String> DIRECTIONS = Arrays.asList("NORTH", "SOUTH", "EAST", "WEST", "UP", "DOWN");
 
-    /** names, shown and facings, as tables() in pyncraft/bedrock.py has them. Not written here, so that
+    /** names, shown, facings, numbered and creatures, as tables() in pyncraft/bedrock.py has them. Not written here, so that
         the app can be told about a new version of Minecraft without being installed again. */
     private static volatile Map<String, Object> tables = Collections.emptyMap();
 
@@ -34,7 +34,9 @@ final class Blocks {
         Matcher m = Pattern.compile("\\s*(\\w+)\\s*(?:\\[(.*)\\])?\\s*").matcher(block);
         String java = m.matches() ? m.group(1).toUpperCase(Locale.ROOT) : "";
         if (!java.matches("[A-Z0-9_]+")) throw new Refused("there is no block called " + block.trim());
+        if (java.matches("[0-9]+")) throw new Refused("blocks go by name, like STONE, and not by number: " + java);
         Blocks b = new Blocks(look("names", java, java.toLowerCase(Locale.ROOT)));
+        if (b.name.isEmpty()) throw new Refused(java + " cannot be placed in Bedrock by a program");
         List<String> fixed = new ArrayList<>();
         for (String state : m.group(2) == null ? new String[0] : m.group(2).split(";")) {
             if (state.isEmpty()) continue;
@@ -58,9 +60,25 @@ final class Blocks {
         return b;
     }
 
+    /** 63, ENDER_DRAGON or ender_dragon => ender_dragon */
+    static String creature(String kind) throws Refused {
+        String name = kind.trim().toUpperCase(Locale.ROOT);
+        if (name.matches("[0-9]+")) {
+            String number = name.replaceFirst("^0+(?=.)", "");
+            name = look("numbered", number, "");
+            if (name.isEmpty()) throw new Refused("there is no creature number " + number);
+        }
+        if (!name.matches("[A-Z][A-Z0-9_]*")) throw new Refused("there is no creature called " + kind.trim());
+        String found = look("creatures", name, name.toLowerCase(Locale.ROOT));
+        if (found.isEmpty()) throw new Refused("Bedrock has no " + name);
+        return found;
+    }
+
     /** The ways Bedrock might write this facing for this block, to be tried in turn. */
     private static List<String> facings(String name, String facing) throws Refused {
         facing = facing.trim().toUpperCase(Locale.ROOT);
+        // block.STONE sends an old data value, which FruitJuice ignores as well.
+        if (facing.matches("[0-9]+")) return Collections.singletonList("");
         if (!DIRECTIONS.contains(facing)) throw new Refused("a block can face NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing);
         List<String> found = new ArrayList<>();
         for (Object family : (List<?>) tables.getOrDefault("facings", Collections.emptyList())) {
