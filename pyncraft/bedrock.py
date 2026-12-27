@@ -375,7 +375,8 @@ FACINGS = [
 
 # Creatures by the old numbers, which Scratch's list and pyncraft.entity still
 # send, and by Java's names where Bedrock has another. "" is for what Bedrock
-# does not have. The names are those of Bedrock 1.26.71's own language file.
+# does not have, or does not let /summon make, by the list in Geyser for 1.26.70.
+# Its villager_v2 is what the game makes itself; /summon takes only villager.
 NUMBERED = {
     1: "ITEM", 2: "EXPERIENCE_ORB", 3: "AREA_EFFECT_CLOUD", 4: "ELDER_GUARDIAN", 5: "WITHER_SKELETON", 6: "STRAY",
     7: "EGG", 8: "LEASH_KNOT", 9: "PAINTING", 10: "ARROW", 11: "SNOWBALL", 12: "FIREBALL", 13: "SMALL_FIREBALL",
@@ -394,15 +395,17 @@ NUMBERED = {
 }
 CREATURES = {
     "EXPERIENCE_ORB": "xp_orb", "EXPERIENCE_BOTTLE": "xp_bottle", "THROWN_EXP_BOTTLE": "xp_bottle",
-    "LEASH_HITCH": "leash_knot", "EYE_OF_ENDER": "eye_of_ender_signal", "ENDER_SIGNAL": "eye_of_ender_signal",
+    "LEASH_HITCH": "leash_knot",
     "PRIMED_TNT": "tnt", "FIREWORK_ROCKET": "fireworks_rocket", "FIREWORK": "fireworks_rocket",
-    "ZOMBIE_VILLAGER": "zombie_villager_v2", "VILLAGER": "villager_v2", "EVOKER_FANGS": "evocation_fang",
+    "EVOKER_FANGS": "evocation_fang",
     "EVOKER": "evocation_illager", "MINECART_COMMAND": "command_block_minecart", "MINECART_CHEST": "chest_minecart",
-    "MINECART_FURNACE": "furnace_minecart", "MINECART_TNT": "tnt_minecart", "MINECART_HOPPER": "hopper_minecart",
+    "MINECART_TNT": "tnt_minecart", "MINECART_HOPPER": "hopper_minecart",
     "PIG_ZOMBIE": "zombie_pigman", "ZOMBIFIED_PIGLIN": "zombie_pigman", "MUSHROOM_COW": "mooshroom",
     "SNOWMAN": "snow_golem", "END_CRYSTAL": "ender_crystal", "TROPICAL_FISH": "tropicalfish",
     "GIANT": "", "ILLUSIONER": "", "SPECTRAL_ARROW": "", "ITEM_FRAME": "", "SPAWNER_MINECART": "",
-    "MINECART_MOB_SPAWNER": "",
+    "MINECART_MOB_SPAWNER": "", "FURNACE_MINECART": "", "MINECART_FURNACE": "", "ITEM": "", "AREA_EFFECT_CLOUD": "",
+    "PAINTING": "", "FIREBALL": "", "SMALL_FIREBALL": "", "DRAGON_FIREBALL": "", "ENDER_PEARL": "", "EYE_OF_ENDER": "",
+    "ENDER_SIGNAL": "", "WITHER_SKULL": "", "FALLING_BLOCK": "", "SHULKER_BULLET": "", "LLAMA_SPIT": "",
 }
 
 
@@ -417,7 +420,7 @@ def creature(kind):
         raise Refused("there is no creature called " + kind.strip())
     found = CREATURES.get(name, name.lower())
     if not found:
-        raise Refused("Bedrock has no " + name)
+        raise Refused("Bedrock cannot spawn " + name)
     return found
 
 

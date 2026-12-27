@@ -70,7 +70,7 @@ final class Blocks {
         }
         if (!name.matches("[A-Z][A-Z0-9_]*")) throw new Refused("there is no creature called " + kind.trim());
         String found = look("creatures", name, name.toLowerCase(Locale.ROOT));
-        if (found.isEmpty()) throw new Refused("Bedrock has no " + name);
+        if (found.isEmpty()) throw new Refused("Bedrock cannot spawn " + name);
         return found;
     }
 
