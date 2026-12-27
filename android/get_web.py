@@ -24,7 +24,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE / "app/src/main/assets/web"
 CACHE = HERE / ".downloads"
 
-FRUITJUICE = "9b42e17998e49b270094af1e41d07f3189691c83"
+FRUITJUICE = "611b91103b8fdd43528adb0610c8df26f7c48871"
 PAGE = ["index.html", "app.js", "worker.js", "inapp.js", "pipe.js", "examples.js", "browser.py"]
 REPO_ZIP = "https://codeload.github.com/jdeast/FruitJuice/zip/%s"
 
