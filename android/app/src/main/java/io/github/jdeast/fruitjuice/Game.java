@@ -29,6 +29,8 @@ final class Game {
     final Map<String, Integer> ways = new ConcurrentHashMap<>();
     /** Player => the last call that set their health. */
     final Map<String, Object> healths = new ConcurrentHashMap<>();
+    /** What marks the creatures spawned from here, once it is known. */
+    volatile String tag;
     final Set<Session> sessions = ConcurrentHashMap.newKeySet();
     final ScheduledExecutorService clock = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "timeouts");
@@ -117,6 +119,7 @@ final class Game {
     private void drop() {
         ws.close();
         ws = null;
+        tag = null;
         for (CompletableFuture<Map<String, Object>> f : waiting.values()) f.completeExceptionally(new Refused("the game has disconnected"));
     }
 

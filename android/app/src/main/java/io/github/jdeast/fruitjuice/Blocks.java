@@ -74,6 +74,23 @@ final class Blocks {
         return found;
     }
 
+    /**
+     * What to look for to remove these: also what /summon cannot make, but never players. The
+     * villagers that the game makes are its villager_v2.
+     */
+    static List<String> removable(String kind) throws Refused {
+        String name;
+        try { name = creature(kind); }
+        catch (Refused e) {
+            name = kind.trim().toUpperCase(Locale.ROOT);
+            if (name.matches("[0-9]+")) name = look("numbered", name.replaceFirst("^0+(?=.)", ""), "");
+            if (!Json.map(tables.get("creatures")).containsKey(name)) throw e;
+            name = name.toLowerCase(Locale.ROOT);
+        }
+        if (name.equals("player")) throw new Refused("players cannot be removed");
+        return name.equals("villager") || name.equals("zombie_villager") ? Arrays.asList(name, name + "_v2") : Collections.singletonList(name);
+    }
+
     /** The ways Bedrock might write this facing for this block, to be tried in turn. */
     private static List<String> facings(String name, String facing) throws Refused {
         facing = facing.trim().toUpperCase(Locale.ROOT);

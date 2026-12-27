@@ -256,12 +256,51 @@ final class Session {
             case "entity.getName": count(a, 1, 1); return named(a[0]);
             case "world.spawnEntity": {
                 count(a, 4, 4);
-                int[] p = at(a, 0);
-                ask(String.format(Locale.US, "summon %s %d %d %d", Blocks.creature(a[3]), p[0], p[1], p[2]));
-                return "-1";            // Bedrock does not say which one it made
+                spawn(Blocks.creature(a[3]), at(a, 0));
+                return "-1";
             }
+            case "world.removeEntities": {
+                count(a, 5, 5);
+                int[] p = at(a, 0);
+                int distance = whole(a[3]);
+                for (String kind : Blocks.removable(a[4]))
+                    kill(String.format(Locale.US, "type=%s,x=%d,y=%d,z=%d,r=%d", kind, p[0], p[1], p[2], distance));
+                return "";
+            }
+            case "world.removeSpawned": count(a, 0, 0); kill("type=!player,tag=" + mark()); return "";
             default: return null;
         }
+    }
+
+    /**
+     * Bedrock does not say which one it made, so mark it, for removeSpawned. It is the one that was
+     * not there just before: a pet may be standing in the same place. These go out together, so
+     * nothing has time to walk in.
+     */
+    private void spawn(String kind, int[] p) throws Exception {
+        String mine = mark(), near = String.format(Locale.US, "tag @e[type=!player,x=%d,y=%d,z=%d,r=", p[0], p[1], p[2]);
+        game.command(near + "4] add pyncraft_before");
+        CompletableFuture<Map<String, Object>> made = game.command(String.format(Locale.US, "summon %s %d %d %d", kind, p[0], p[1], p[2]));
+        CompletableFuture<?> marked = game.command(near + "2,tag=!pyncraft_before] add " + mine);
+        CompletableFuture<?> cleared = game.command("tag @e[tag=pyncraft_before] remove pyncraft_before");
+        CompletableFuture.allOf(marked, cleared).handle((ok, e) -> null).get();    // it is no failure to find nothing
+        result(made);
+    }
+
+    /** A tag for each player, since two may be programming in one world. */
+    private String mark() throws Exception {
+        String tag = game.tag;
+        if (tag == null) {
+            Object name;
+            try { name = ask("getlocalplayername").get("localplayername"); } catch (Refused e) { name = null; }
+            game.tag = tag = "pyncraft_by_" + (name == null ? "" : name.toString().replaceAll("\\W", "_"));
+        }
+        return tag;
+    }
+
+    private void kill(String which) throws Exception {
+        try { ask("kill @e[" + which + "]"); }
+        catch (Refused e) { if (!e.getMessage().contains("No targets")) throw e; }
     }
 
     /** Bedrock only answers "is it this?", but when it is not, it says what it is. */

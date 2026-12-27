@@ -220,6 +220,7 @@ class Game:
         self.sessions = set()
         self.ways = {}          # block => which of its facings() worked
         self.healths = {}       # player => the last call that set their health
+        self.tag = None         # what marks the creatures spawned from here
         self.logfile = logfile
 
     def note(self, way, text):
@@ -286,6 +287,7 @@ class Game:
         """Hang up on the game, and tell whoever is waiting for it."""
         self.ws.writer.close()
         self.ws = None
+        self.tag = None
         for reply in self.waiting.values():
             if not reply.done():
                 reply.set_exception(ConnectionResetError())
@@ -422,6 +424,21 @@ def creature(kind):
     if not found:
         raise Refused("Bedrock cannot spawn " + name)
     return found
+
+
+def removable(kind):
+    """What to look for to remove these: also what /summon cannot make, but
+    never players. The villagers that the game makes are its villager_v2."""
+    try:
+        name = creature(kind)
+    except Refused:
+        name = kind.strip().lower()
+        name = NUMBERED.get(int(name), "").lower() if name.isdigit() else name
+        if name.upper() not in CREATURES:
+            raise
+    if name == "player":
+        raise Refused("players cannot be removed")
+    return [name, name + "_v2"] if name in ("villager", "zombie_villager") else [name]
 
 
 def tables():
@@ -734,8 +751,46 @@ class Session:
         return self.names[int(i)]
 
     async def get_world_spawnEntity(self, x, y, z, kind):
-        await self.game.command("summon %s %d %d %d" % (creature(kind), *at(x, y, z)))
-        return -1               # Bedrock does not say which one it made
+        """Bedrock does not say which one it made, so mark it, for removeSpawned.
+        It is the one that was not there just before: a pet may be standing in
+        the same place. These go out together, so nothing has time to walk in."""
+        what, where, mine = creature(kind), at(x, y, z), await self.mark()
+        near = "tag @e[type=!player,x=%d,y=%d,z=%d,r=%%d%%s] %%s" % where
+        _, made, *_ = await asyncio.gather(
+            self.game.command(near % (4, "", "add pyncraft_before")),
+            self.game.command("summon %s %d %d %d" % (what, *where)),
+            self.game.command(near % (2, ",tag=!pyncraft_before", "add " + mine)),
+            self.game.command("tag @e[tag=pyncraft_before] remove pyncraft_before"), return_exceptions=True)
+        if isinstance(made, Exception):
+            raise made
+        return -1
+
+    async def mark(self):
+        """A tag for each player, since two may be programming in one world."""
+        if self.game.tag is None:
+            try:
+                name = (await self.game.command("getlocalplayername")).get("localplayername", "")
+            except Refused:
+                name = ""
+            self.game.tag = "pyncraft_by_" + re.sub(r"\W", "_", name, flags=re.ASCII)
+        return self.game.tag
+
+    async def kill(self, which):
+        try:
+            await self.game.command("kill @e[%s]" % which)
+        except Refused as e:
+            if "No targets" not in str(e):
+                raise
+
+    async def get_world_removeEntities(self, x, y, z, distance, kind):
+        where = "x=%d,y=%d,z=%d,r=%d" % (*at(x, y, z), whole(distance))
+        for name in removable(kind):
+            await self.kill("type=%s,%s" % (name, where))
+        return ""
+
+    async def get_world_removeSpawned(self):
+        await self.kill("type=!player,tag=" + await self.mark())
+        return ""
 
 
 async def self_test(game):
