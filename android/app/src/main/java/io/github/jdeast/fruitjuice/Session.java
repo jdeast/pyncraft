@@ -256,9 +256,8 @@ final class Session {
             case "entity.getName": count(a, 1, 1); return named(a[0]);
             case "world.spawnEntity": {
                 count(a, 4, 4);
-                if (!a[3].trim().matches("[A-Za-z_]+")) throw new Refused("Bedrock needs a name like PIG, not " + a[3]);
                 int[] p = at(a, 0);
-                ask(String.format(Locale.US, "summon %s %d %d %d", a[3].trim().toLowerCase(Locale.ROOT), p[0], p[1], p[2]));
+                ask(String.format(Locale.US, "summon %s %d %d %d", Blocks.creature(a[3]), p[0], p[1], p[2]));
                 return "-1";            // Bedrock does not say which one it made
             }
             default: return null;

@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from pyncraft import bedrock
+from pyncraft import bedrock, entity
 from pyncraft.connection import RequestError
 from pyncraft.minecraft import Minecraft
 
@@ -268,6 +268,22 @@ def test_food_can_only_be_filled(bridge, capsys):
     mc.getHeight(0, 0)
     assert "can only fill food" in capsys.readouterr().err
     assert len([c for c in bridge.commands if c.startswith("effect")]) == 1
+
+
+def test_creatures_by_number_and_by_name(bridge):
+    mc = connect(bridge)
+    for kind, name in [(entity.ENDER_DRAGON, "ender_dragon"), (63, "ender_dragon"), ("ENDER_DRAGON", "ender_dragon"),
+                       (57, "zombie_pigman"), ("villager_v2", "villager_v2"), (120, "villager_v2"), ("warden", "warden")]:
+        mc.spawnEntity(1, 70, -3, kind)
+        assert bridge.commands[-1] == "summon %s 1 70 -3" % name
+    for kind, why in [(999, "no creature number 999"), (entity.GIANT, "Bedrock has no GIANT"), ("a pig", "no creature called a pig")]:
+        with pytest.raises(RequestError, match=why):
+            mc.spawnEntity(1, 70, -3, kind)
+
+
+def test_every_numbered_creature_is_known():
+    ours = {e.id for e in vars(entity).values() if isinstance(e, entity.Entity)}
+    assert ours <= set(bedrock.NUMBERED)
 
 
 def test_looking_along_a_vector(bridge):

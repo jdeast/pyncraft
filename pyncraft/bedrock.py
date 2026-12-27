@@ -309,10 +309,59 @@ FACINGS = [
 ]
 
 
+# Creatures by the old numbers, which Scratch's list and pyncraft.entity still
+# send, and by Java's names where Bedrock has another. "" is for what Bedrock
+# does not have. The names are those of Bedrock 1.26.71's own language file.
+NUMBERED = {
+    1: "ITEM", 2: "EXPERIENCE_ORB", 3: "AREA_EFFECT_CLOUD", 4: "ELDER_GUARDIAN", 5: "WITHER_SKELETON", 6: "STRAY",
+    7: "EGG", 8: "LEASH_KNOT", 9: "PAINTING", 10: "ARROW", 11: "SNOWBALL", 12: "FIREBALL", 13: "SMALL_FIREBALL",
+    14: "ENDER_PEARL", 15: "EYE_OF_ENDER", 16: "SPLASH_POTION", 17: "EXPERIENCE_BOTTLE", 18: "ITEM_FRAME",
+    19: "WITHER_SKULL", 20: "TNT", 21: "FALLING_BLOCK", 22: "FIREWORK_ROCKET", 23: "HUSK", 24: "SPECTRAL_ARROW",
+    25: "SHULKER_BULLET", 26: "DRAGON_FIREBALL", 27: "ZOMBIE_VILLAGER", 28: "SKELETON_HORSE", 29: "ZOMBIE_HORSE",
+    30: "ARMOR_STAND", 31: "DONKEY", 32: "MULE", 33: "EVOKER_FANGS", 34: "EVOKER", 35: "VEX", 36: "VINDICATOR",
+    37: "ILLUSIONER", 40: "COMMAND_BLOCK_MINECART", 41: "BOAT", 42: "MINECART", 43: "CHEST_MINECART",
+    44: "FURNACE_MINECART", 45: "TNT_MINECART", 46: "HOPPER_MINECART", 47: "SPAWNER_MINECART", 50: "CREEPER",
+    51: "SKELETON", 52: "SPIDER", 53: "GIANT", 54: "ZOMBIE", 55: "SLIME", 56: "GHAST", 57: "ZOMBIFIED_PIGLIN",
+    58: "ENDERMAN", 59: "CAVE_SPIDER", 60: "SILVERFISH", 61: "BLAZE", 62: "MAGMA_CUBE", 63: "ENDER_DRAGON",
+    64: "WITHER", 65: "BAT", 66: "WITCH", 67: "ENDERMITE", 68: "GUARDIAN", 69: "SHULKER", 90: "PIG", 91: "SHEEP",
+    92: "COW", 93: "CHICKEN", 94: "SQUID", 95: "WOLF", 96: "MOOSHROOM", 97: "SNOW_GOLEM", 98: "OCELOT",
+    99: "IRON_GOLEM", 100: "HORSE", 101: "RABBIT", 102: "POLAR_BEAR", 103: "LLAMA", 104: "LLAMA_SPIT",
+    105: "PARROT", 120: "VILLAGER", 200: "END_CRYSTAL",
+}
+CREATURES = {
+    "EXPERIENCE_ORB": "xp_orb", "EXPERIENCE_BOTTLE": "xp_bottle", "THROWN_EXP_BOTTLE": "xp_bottle",
+    "LEASH_HITCH": "leash_knot", "EYE_OF_ENDER": "eye_of_ender_signal", "ENDER_SIGNAL": "eye_of_ender_signal",
+    "PRIMED_TNT": "tnt", "FIREWORK_ROCKET": "fireworks_rocket", "FIREWORK": "fireworks_rocket",
+    "ZOMBIE_VILLAGER": "zombie_villager_v2", "VILLAGER": "villager_v2", "EVOKER_FANGS": "evocation_fang",
+    "EVOKER": "evocation_illager", "MINECART_COMMAND": "command_block_minecart", "MINECART_CHEST": "chest_minecart",
+    "MINECART_FURNACE": "furnace_minecart", "MINECART_TNT": "tnt_minecart", "MINECART_HOPPER": "hopper_minecart",
+    "PIG_ZOMBIE": "zombie_pigman", "ZOMBIFIED_PIGLIN": "zombie_pigman", "MUSHROOM_COW": "mooshroom",
+    "SNOWMAN": "snow_golem", "END_CRYSTAL": "ender_crystal", "TROPICAL_FISH": "tropicalfish",
+    "GIANT": "", "ILLUSIONER": "", "SPECTRAL_ARROW": "", "ITEM_FRAME": "", "SPAWNER_MINECART": "",
+    "MINECART_MOB_SPAWNER": "",
+}
+
+
+def creature(kind):
+    """63, ENDER_DRAGON or ender_dragon => ender_dragon"""
+    name = kind.strip().upper()
+    if name.isdigit():
+        if int(name) not in NUMBERED:
+            raise Refused("there is no creature number " + name)
+        name = NUMBERED[int(name)]
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name):
+        raise Refused("there is no creature called " + kind.strip())
+    found = CREATURES.get(name, name.lower())
+    if not found:
+        raise Refused("Bedrock has no " + name)
+    return found
+
+
 def tables():
     """What the Android app's bridge has to know about Bedrock. It gets these
     from here, so that they are written down once."""
-    return {"names": JAVA_TO_BEDROCK, "shown": SHOWN_AS, "facings": FACINGS}
+    return {"names": JAVA_TO_BEDROCK, "shown": SHOWN_AS, "facings": FACINGS,
+            "numbered": {str(n): name for n, name in NUMBERED.items()}, "creatures": CREATURES}
 
 
 def facings(name, facing):
@@ -616,9 +665,7 @@ class Session:
         return self.names[int(i)]
 
     async def get_world_spawnEntity(self, x, y, z, kind):
-        if not re.fullmatch(r"[A-Za-z_]+", kind.strip()):
-            raise Refused("Bedrock needs a name like PIG, not " + kind)
-        await self.game.command("summon %s %d %d %d" % (kind.strip().lower(), *at(x, y, z)))
+        await self.game.command("summon %s %d %d %d" % (creature(kind), *at(x, y, z)))
         return -1               # Bedrock does not say which one it made
 
 
