@@ -93,7 +93,7 @@ final class Session {
                 return place(String.format(Locale.US, "setblock %d %d %d ", p[0], p[1], p[2]), p, Blocks.of(a[3], a.length > 4 ? a[4] : null));
             }
             case "world.setBlocks": {
-                count(a, 7, 7);
+                count(a, 7, 8);
                 Blocks b = Blocks.of(a[6], null);
                 List<CompletableFuture<?>> all = new ArrayList<>();
                 for (int[] x : Blocks.boxes(at(a, 0), at(a, 3)))

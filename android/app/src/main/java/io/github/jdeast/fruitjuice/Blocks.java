@@ -34,7 +34,9 @@ final class Blocks {
         Matcher m = Pattern.compile("\\s*(\\w+)\\s*(?:\\[(.*)\\])?\\s*").matcher(block);
         String java = m.matches() ? m.group(1).toUpperCase(Locale.ROOT) : "";
         if (!java.matches("[A-Z0-9_]+")) throw new Refused("there is no block called " + block.trim());
+        if (java.matches("[0-9]+")) throw new Refused("blocks go by name, like STONE, and not by number: " + java);
         Blocks b = new Blocks(look("names", java, java.toLowerCase(Locale.ROOT)));
+        if (b.name.isEmpty()) throw new Refused(java + " cannot be placed in Bedrock by a program");
         List<String> fixed = new ArrayList<>();
         for (String state : m.group(2) == null ? new String[0] : m.group(2).split(";")) {
             if (state.isEmpty()) continue;
@@ -75,6 +77,8 @@ final class Blocks {
     /** The ways Bedrock might write this facing for this block, to be tried in turn. */
     private static List<String> facings(String name, String facing) throws Refused {
         facing = facing.trim().toUpperCase(Locale.ROOT);
+        // block.STONE sends an old data value, which FruitJuice ignores as well.
+        if (facing.matches("[0-9]+")) return Collections.singletonList("");
         if (!DIRECTIONS.contains(facing)) throw new Refused("a block can face NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing);
         List<String> found = new ArrayList<>();
         for (Object family : (List<?>) tables.getOrDefault("facings", Collections.emptyList())) {

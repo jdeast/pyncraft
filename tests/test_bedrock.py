@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from pyncraft import bedrock, entity
+from pyncraft import bedrock, block, entity
 from pyncraft.connection import RequestError
 from pyncraft.minecraft import Minecraft
 
@@ -279,6 +279,39 @@ def test_creatures_by_number_and_by_name(bridge):
     for kind, why in [(999, "no creature number 999"), (entity.GIANT, "Bedrock has no GIANT"), ("a pig", "no creature called a pig")]:
         with pytest.raises(RequestError, match=why):
             mc.spawnEntity(1, 70, -3, kind)
+
+
+def test_blocks_against_geysers_table():
+    """tests/bedrock_blocks.json: how Geyser (MIT license) translates each block's default state,
+    and what changes in it with each facing. Java 26.3, Bedrock 1.26.70."""
+    table = json.loads((pathlib.Path(__file__).parent / "bedrock_blocks.json").read_text(encoding="utf-8"))
+    wrong = []
+    for java, (name, *turned) in table.items():
+        if bedrock.block_name(java) != name:
+            wrong.append((java, bedrock.block_name(java), name))
+        for facing, states in (turned[0] if turned else {}).items():
+            if not states:
+                continue
+            ways = [dict(re.findall(r'"([^"]+)"="?([^",\]]+)', way)) for way in bedrock.bedrock_block(java, facing)[1]]
+            right = {k: str(v) for k, v in states.items()}
+            # Those before the right one have to be about states that this block does not have.
+            first = next((way for way in ways if set(way) & set(right)), None)
+            if first is None or not first.items() <= right.items():
+                wrong.append((java, facing, first, right))
+    assert not wrong
+
+
+def test_the_old_data_value_is_ignored(bridge, capsys):
+    mc = connect(bridge)
+    mc.setBlock(1, 70, 1, block.STONE_SLAB)
+    mc.setBlocks(1, 71, 1, 2, 71, 2, block.GOLD_BLOCK)
+    mc.setBlock(1, 72, 1, 35)
+    mc.setBlock(1, 73, 1, "RED_BED")
+    assert mc.getHeight(0, 0) == 63
+    assert "setblock 1 70 1 normal_stone_slab" in bridge.commands
+    assert "fill 1 71 1 2 71 2 gold_block" in bridge.commands
+    said = capsys.readouterr().err
+    assert "not by number: 35" in said and "RED_BED cannot be placed" in said
 
 
 def test_every_numbered_creature_is_known():
