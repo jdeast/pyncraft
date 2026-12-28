@@ -2,6 +2,7 @@
 set of pages, and a pretend GitHub Pages. Skipped where there is no JDK."""
 import functools
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -160,3 +161,25 @@ def test_nonsense_in_place_of_a_manifest(app):
     (app.site / "manifest.json").write_text("<html>no such page</html>")
     assert app.start()[1].startswith("could not look")
     assert app.start()[0] == "one"
+
+
+def test_closing_the_app_hangs_up(web_main, tmp_path):
+    """Android may keep the process for next time. A page that still had a
+    connection to the last bridge was told that Minecraft was not connected."""
+    version(tmp_path / "apk", "page", 1)
+    p = subprocess.Popen([*web_main, str(tmp_path / "apk"), "0", str(tmp_path / "data"), "", "20000"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(p.stdout.readline().split()[0])
+        page = http.client.HTTPConnection("localhost", port, timeout=5)
+        page.request("GET", "/index.html")
+        assert page.getresponse().read() == b"page"
+        p.stdin.close()
+        while p.stdout.readline().strip() != "stopped":
+            pass
+        assert p.poll() is None
+        assert page.sock.recv(1) == b""
+    except ConnectionResetError:
+        pass                                # hung up, only less politely
+    finally:
+        p.kill()

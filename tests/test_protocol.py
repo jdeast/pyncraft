@@ -286,6 +286,7 @@ def test_a_pipe_typed_in_chat_is_part_of_the_message(mc, reply, expected):
 def world_with(conn, replies=()):
     mc = Minecraft.__new__(Minecraft)
     mc.conn = conn(replies)
+    mc._spawned = []
     return mc
 
 

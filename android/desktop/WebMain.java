@@ -29,5 +29,9 @@ public class WebMain {
         System.out.flush();
         while (System.in.read() >= 0) { /* nothing to read */ }
         w.stop();
+        System.out.println("stopped");
+        System.out.flush();
+        // On a device the process often lives on, and is used again.
+        if (args.length > 4) Thread.sleep(Long.parseLong(args[4]));
     }
 }

@@ -43,10 +43,10 @@
     examples.hidden = true;
     help.innerHTML = '<h2>Connect Minecraft</h2>' +
         '<p class="encrypted" hidden><strong>Minecraft asked for an encrypted connection.</strong> In its Settings, turn off Require Encrypted Websockets, then type the command again.</p>' +
-        '<ol><li>Put this app and Minecraft side by side (split screen). Switching away from Minecraft disconnects it.</li>' +
+        '<ol><li>Tap the round Pyncraft button at the right edge. Minecraft opens, and Pyncraft floats on top of it: tap the button to see this again. If you have no button, use a split screen, or get the newest app from jdeast.github.io/pyncraft. Switching away from Minecraft disconnects it.</li>' +
         '<li>In Minecraft\'s Settings, turn off <strong>Require Encrypted Websockets</strong>. You only do this once.</li>' +
         '<li>Open a world with <strong>cheats</strong> on.</li>' +
-        '<li>Open the chat and type <code>/connect localhost:14712</code> <button class="copy">Copy</button></li></ol>' +
+        '<li>Open the chat and type <code>/connect localhost:14712</code> <button class="copy">Copy</button><br>If nothing happens, close Minecraft completely, open it again, and retype the command.</li></ol>' +
         '<p>The blocks are under <strong>Minecraft</strong>, at the bottom left. Press Run, or say <strong>run</strong> and <strong>stop</strong> in Minecraft\'s chat.</p>' +
         '<button class="close">Close</button> <a href="/notices.txt">About and licenses</a>';
     help.querySelector(".copy").onclick = function () { tell("copy"); this.textContent = "Copied"; };

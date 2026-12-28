@@ -3,20 +3,26 @@ package io.github.jdeast.fruitjuice;
 import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.os.*;
+import android.view.ViewGroup;
 import java.io.*;
 
 /** Keeps the bridge running while Minecraft is in front. */
-public class BridgeService extends Service implements Web.Host {
+public class BridgeService extends Service implements Web.Host, Page.Screen {
     private static final String STOP = "stop";
 
     /** Null until it has started, one way or the other. */
     static volatile String problem;
     static volatile boolean running;
+    static volatile BridgeService now;
 
     private static final String NEWEST = "https://jdeast.github.io/pyncraft/app/";
     private Web web;
     private volatile Updates updates;
+    private final Handler screen = new Handler(Looper.getMainLooper());
+    private Page page;
+    private Floating floating;
 
     @Override public void onCreate() {
         getSystemService(NotificationManager.class).createNotificationChannel(
@@ -30,6 +36,7 @@ public class BridgeService extends Service implements Web.Host {
         else startForeground(1, n);
 
         problem = null;
+        now = this;
         web = new Web(this);
         Bridge.thread(() -> {
             try {
@@ -52,7 +59,46 @@ public class BridgeService extends Service implements Web.Host {
     private InputStream builtIn(String path) throws IOException { return getAssets().open("web/" + path); }
     @Override public InputStream open(String path) throws IOException { return updates.open(path); }
     @Override public void works() { updates.works(); }
-    @Override public void save(String name, byte[] file) { MainActivity.save(name, file); }
+    @Override public void save(String name, byte[] file) {
+        screen.post(() -> {
+            if (page == null) return;
+            page.savingName = name;
+            page.saving = file;
+            wantsFile();
+        });
+    }
+
+    // ---- the page, on the main thread ----
+
+    Page page() { return page; }
+
+    /** The app is in front: the page belongs in its window. */
+    void toWindow(ViewGroup window) {
+        if (page == null) {
+            page = new Page(this, this);
+            floating = new Floating(this, page, this::close);
+        }
+        floating.hide();
+        page.putIn(window);
+    }
+
+    /** Something else is, which will be Minecraft. */
+    void toPanel() { if (floating != null) floating.show(); }
+
+    @Override public Activity activity() { return MainActivity.front(); }
+    @Override public boolean seen() { return MainActivity.front() != null || floating != null && floating.open(); }
+
+    /** Only an activity can ask for one, so the app comes to the front if it is not there. */
+    @Override public void wantsFile() {
+        MainActivity a = MainActivity.front();
+        if (a != null) a.askForFile();
+        else startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (floating != null) floating.turned();
+    }
 
     @Override public void keep(byte[] project) throws IOException {
         // Written beside it first: a tablet may run out of battery half way.
@@ -66,17 +112,27 @@ public class BridgeService extends Service implements Web.Host {
     }
 
     @Override public void copy() {
-        new Handler(Looper.getMainLooper()).post(() -> getSystemService(ClipboardManager.class)
+        screen.post(() -> getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("command", "/connect localhost:" + Bridge.GAME_PORT)));
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         if (i != null && STOP.equals(i.getAction())) {
-            stopSelf();
-            MainActivity.close();
+            close();
         }
         return START_NOT_STICKY;
     }
-    @Override public void onDestroy() { running = false; Bridge.thread(web::stop); }
+    private void close() {
+        stopSelf();
+        MainActivity.close();
+    }
+    @Override public void onDestroy() {
+        running = false;
+        now = null;
+        if (floating != null) floating.hide();
+        if (page != null) page.destroy();
+        page = null;
+        Bridge.thread(web::stop);
+    }
     @Override public IBinder onBind(Intent i) { return null; }
 }

@@ -9,7 +9,7 @@ final class Blocks {
     static final int MAX_BLOCKS = 1_000_000;
     private static final List<String> DIRECTIONS = Arrays.asList("NORTH", "SOUTH", "EAST", "WEST", "UP", "DOWN");
 
-    /** names, shown and facings, as tables() in pyncraft/bedrock.py has them. Not written here, so that
+    /** names, shown, facings, numbered and creatures, as tables() in pyncraft/bedrock.py has them. Not written here, so that
         the app can be told about a new version of Minecraft without being installed again. */
     private static volatile Map<String, Object> tables = Collections.emptyMap();
 
@@ -34,7 +34,9 @@ final class Blocks {
         Matcher m = Pattern.compile("\\s*(\\w+)\\s*(?:\\[(.*)\\])?\\s*").matcher(block);
         String java = m.matches() ? m.group(1).toUpperCase(Locale.ROOT) : "";
         if (!java.matches("[A-Z0-9_]+")) throw new Refused("there is no block called " + block.trim());
+        if (java.matches("[0-9]+")) throw new Refused("blocks go by name, like STONE, and not by number: " + java);
         Blocks b = new Blocks(look("names", java, java.toLowerCase(Locale.ROOT)));
+        if (b.name.isEmpty()) throw new Refused(java + " cannot be placed in Bedrock by a program");
         List<String> fixed = new ArrayList<>();
         for (String state : m.group(2) == null ? new String[0] : m.group(2).split(";")) {
             if (state.isEmpty()) continue;
@@ -58,9 +60,109 @@ final class Blocks {
         return b;
     }
 
+    /** 63, ENDER_DRAGON or ender_dragon => ender_dragon */
+    static String creature(String kind) throws Refused {
+        String name = kind.trim().toUpperCase(Locale.ROOT);
+        if (name.matches("[0-9]+")) {
+            String number = name.replaceFirst("^0+(?=.)", "");
+            name = look("numbered", number, "");
+            if (name.isEmpty()) throw new Refused("there is no creature number " + number);
+        }
+        if (!name.matches("[A-Z][A-Z0-9_]*")) throw new Refused("there is no creature called " + kind.trim());
+        String found = look("creatures", name, name.toLowerCase(Locale.ROOT));
+        if (found.isEmpty()) throw new Refused("Bedrock cannot spawn " + name);
+        return found;
+    }
+
+    static List<String> list(String table) {
+        List<String> all = new ArrayList<>();
+        Object found = tables.get(table);
+        if (found instanceof List) for (Object o : (List<?>) found) all.add(o.toString());
+        return all;
+    }
+
+    /** Why Bedrock cannot do this, to go after "is not supported in Bedrock" */
+    static String why(String command) {
+        String why = look("impossible", command, "");
+        return why.isEmpty() ? "" : ": " + why;
+    }
+
+    /** evocation_illager => EVOKER */
+    static String javaCreature(String kind) {
+        if (kind.endsWith("_v2")) kind = kind.substring(0, kind.length() - 3);
+        Collection<Object> old = Json.map(tables.get("numbered")).values();
+        for (Map.Entry<String, Object> e : Json.map(tables.get("creatures")).entrySet())
+            if (kind.equals(e.getValue()) && old.contains(e.getKey())) return e.getKey();
+        return kind.toUpperCase(Locale.ROOT);
+    }
+
+    /** Each kind that can be spawned, as FruitJuice lists them: 90,PIG|ALLAY,ALLAY */
+    static String creatures() {
+        Map<String, String> old = new HashMap<>();
+        for (String n : Json.map(tables.get("numbered")).keySet())
+            try { old.put(creature(n), n); } catch (Refused e) { /* not in Bedrock */ }
+        List<String> all = new ArrayList<>();
+        for (String kind : list("summoned")) all.add(old.getOrDefault(kind, javaCreature(kind)) + "," + javaCreature(kind));
+        return String.join("|", all);
+    }
+
+    /** RED_BED => bed, 14 */
+    static String[] item(String item) throws Refused {
+        String name = item.trim().toUpperCase(Locale.ROOT);
+        if (!name.matches("[A-Z0-9_]+")) throw new Refused("there is no item called " + item.trim());
+        String[] found = look("items", name, name.toLowerCase(Locale.ROOT)).split(" ");
+        return new String[]{found[0], found.length > 1 ? found[1] : "0"};
+    }
+
+    /** The name Bedrock has for what getBlock answered, or null. */
+    static String named(String java) {
+        if (!java.matches("[A-Z0-9_]+")) return null;
+        String name = look("names", java, java.toLowerCase(Locale.ROOT));
+        return name.isEmpty() ? null : name;
+    }
+
+    /** The states that a block of this name may have: how FruitJuice calls it, then each value and Bedrock's way to write it. */
+    static List<Map.Entry<String, Map<String, Object>>> readable(String name) {
+        List<Map.Entry<String, Map<String, Object>>> all = new ArrayList<>();
+        if (name.equals("air")) return all;
+        for (Object family : (List<?>) tables.getOrDefault("facings", Collections.emptyList())) {
+            List<?> f = (List<?>) family;
+            if (!Pattern.compile(f.get(0).toString()).matcher(name).find()) continue;
+            for (Object way : (List<?>) f.get(1)) {
+                Map<String, Object> texts = new LinkedHashMap<>();
+                for (Map.Entry<String, Object> e : Json.map(way).entrySet()) texts.put(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+                if (!texts.values().toString().contains("pillar_axis")) all.add(new AbstractMap.SimpleEntry<>("facing", texts));
+            }
+            break;
+        }
+        Object states = tables.get("states");
+        if (states instanceof List) for (Object state : (List<?>) states)
+            all.add(new AbstractMap.SimpleEntry<>(((List<?>) state).get(0).toString(), Json.map(((List<?>) state).get(1))));
+        return all;
+    }
+
+    /**
+     * What to look for to remove these: also what /summon cannot make, but never players. The
+     * villagers that the game makes are its villager_v2.
+     */
+    static List<String> removable(String kind) throws Refused {
+        String name;
+        try { name = creature(kind); }
+        catch (Refused e) {
+            name = kind.trim().toUpperCase(Locale.ROOT);
+            if (name.matches("[0-9]+")) name = look("numbered", name.replaceFirst("^0+(?=.)", ""), "");
+            if (!Json.map(tables.get("creatures")).containsKey(name)) throw e;
+            name = name.toLowerCase(Locale.ROOT);
+        }
+        if (name.equals("player")) throw new Refused("players cannot be removed");
+        return name.equals("villager") || name.equals("zombie_villager") ? Arrays.asList(name, name + "_v2") : Collections.singletonList(name);
+    }
+
     /** The ways Bedrock might write this facing for this block, to be tried in turn. */
     private static List<String> facings(String name, String facing) throws Refused {
         facing = facing.trim().toUpperCase(Locale.ROOT);
+        // block.STONE sends an old data value, which FruitJuice ignores as well.
+        if (facing.matches("[0-9]+")) return Collections.singletonList("");
         if (!DIRECTIONS.contains(facing)) throw new Refused("a block can face NORTH, SOUTH, EAST, WEST, UP or DOWN, not " + facing);
         List<String> found = new ArrayList<>();
         for (Object family : (List<?>) tables.getOrDefault("facings", Collections.emptyList())) {

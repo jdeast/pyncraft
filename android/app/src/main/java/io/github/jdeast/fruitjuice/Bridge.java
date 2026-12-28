@@ -18,6 +18,9 @@ final class Bridge {
     final Game game;
     private final Game.Listener listener;
     private final List<ServerSocket> doors = Collections.synchronizedList(new ArrayList<>());
+    /** Whoever has come in. Guarded by itself, as is stopped. */
+    private final Set<Socket> guests = new HashSet<>();
+    private boolean stopped;
 
     Bridge(Game.Listener listener) { this.listener = listener; game = new Game(listener); }
 
@@ -26,9 +29,18 @@ final class Bridge {
         return new int[]{listen(gamePort, this::serveGame), listen(scratchPort, this::serveScratch), listen(pythonPort, this::servePython)};
     }
 
+    /**
+     * Hangs up on everyone too. Android may keep the process for the next time the app is opened,
+     * and the new page would go on using the old page's connections, to this bridge.
+     */
     void stop() {
+        game.hangUp();
         synchronized (doors) {
             for (ServerSocket d : doors) try { d.close(); } catch (IOException e) { /* closing */ }
+        }
+        synchronized (guests) {
+            stopped = true;
+            for (Socket s : guests) try { s.close(); } catch (IOException e) { /* closing */ }
         }
         game.close();
         game.clock.shutdownNow();
@@ -52,9 +64,16 @@ final class Bridge {
                 while (true) {
                     Socket s;
                     try { s = door.accept(); } catch (IOException e) { return; }
+                    synchronized (guests) {
+                        if (stopped) { try { s.close(); } catch (IOException e) { /* closing */ } return; }
+                        guests.add(s);
+                    }
                     thread(() -> {
                         try { s.setTcpNoDelay(true); handler.serve(s); } catch (Exception e) { /* it went away */ }
-                        finally { try { s.close(); } catch (IOException e) { /* closing */ } }
+                        finally {
+                            try { s.close(); } catch (IOException e) { /* closing */ }
+                            synchronized (guests) { guests.remove(s); }
+                        }
                     });
                 }
             });
