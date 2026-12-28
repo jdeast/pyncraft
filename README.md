@@ -21,9 +21,11 @@ Then type `/connect localhost:14712` in the game. Scripts and the Scratch page c
 to `localhost`, as if a FruitJuice server were running there. If the game refuses, turn
 websockets on in its settings, and "Require Encrypted Websockets" off.
 
-Placing and filling blocks, reading them, chat, moving the player, titles, and spawning
-and removing creatures work, and so do facings and a few other block states. Signs,
-chests and books do not.
+Nearly everything works: blocks and how they are turned, chat, titles, moving, turning
+and launching players, creatures, explosions, and items in chests. These do not, because
+Bedrock has no command for them: signs, books and pictures, looking inside a chest,
+reading a player's health or hunger, and being told which block a sword hit. It only
+builds in the dimension where you are.
 
 ## Running the examples
 

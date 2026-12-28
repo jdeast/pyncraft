@@ -67,7 +67,7 @@ final class WebSocket {
             in.readFully(data);
             for (int i = 0; i < data.length; i++) data[i] ^= mask[i % 4];
             int kind = first & 0x0F;
-            if (kind == 8) return null;
+            if (kind == 8) { frame(8, Arrays.copyOf(data, Math.min(2, data.length))); return null; }
             if (kind == 9) frame(10, data);
             else if (kind <= 2) {
                 message.write(data);
@@ -89,5 +89,8 @@ final class WebSocket {
         out.flush();
     }
 
-    void close() { try { socket.close(); } catch (IOException e) { /* closing */ } }
+    void close() {
+        try { frame(8, new byte[]{3, (byte) 232}); } catch (IOException e) { /* it has gone */ }
+        try { socket.close(); } catch (IOException e) { /* closing */ }
+    }
 }

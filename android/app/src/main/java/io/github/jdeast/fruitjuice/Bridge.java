@@ -34,6 +34,7 @@ final class Bridge {
      * and the new page would go on using the old page's connections, to this bridge.
      */
     void stop() {
+        game.hangUp();
         synchronized (doors) {
             for (ServerSocket d : doors) try { d.close(); } catch (IOException e) { /* closing */ }
         }

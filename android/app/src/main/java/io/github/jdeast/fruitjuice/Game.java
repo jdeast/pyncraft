@@ -29,8 +29,26 @@ final class Game {
     final Map<String, Integer> ways = new ConcurrentHashMap<>();
     /** Player => the last call that set their health. */
     final Map<String, Object> healths = new ConcurrentHashMap<>();
+    // What follows is only true of the world that is connected.
     /** What marks the creatures spawned from here, once it is known. */
     volatile String tag;
+    /** Number => Bedrock's own number, kind, and tag or null. */
+    final Map<Integer, String[]> creatures = new ConcurrentHashMap<>();
+    private final Map<String, Integer> numbers = new HashMap<>();
+    /** Who => their speed, while they are in the air. */
+    final Map<String, double[]> flights = new ConcurrentHashMap<>();
+    /** Block => which of its Blocks.readable it has. */
+    final Map<String, List<Map.Entry<String, Map<String, Object>>>> having = new ConcurrentHashMap<>();
+    /** Two may not look for a free slot at once. */
+    final Object chests = new Object();
+    /**
+     * Commands are in the grammar of a version of Minecraft, and sent with it. The oldest, 1,
+     * always works, but it does not know how to write block states, and drops them without a word.
+     * So use the version that the game says it is; 0 until then. Never make one up: that hung
+     * Minecraft 1.26.71.
+     */
+    private volatile long version;
+    private final Object asking = new Object();
     final Set<Session> sessions = ConcurrentHashMap.newKeySet();
     final ScheduledExecutorService clock = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "timeouts");
@@ -52,6 +70,31 @@ final class Game {
      * that brings the replies.
      */
     CompletableFuture<Map<String, Object>> command(String line) {
+        if (version == 0 && ws != null) {
+            synchronized (asking) {         // everybody waits, or they get out of order
+                if (version == 0) {
+                    try { now("list").get(); }      // any answer says the version
+                    catch (InterruptedException | ExecutionException e) { /* the next will say why */ }
+                    if (version == 0) version = 1;
+                }
+            }
+        }
+        return now(line);
+    }
+
+    /** The number a script knows a creature by. Players have the low ones. */
+    int number(String own, String kind) {
+        synchronized (numbers) {
+            Integer i = numbers.get(own);
+            if (i == null) {
+                numbers.put(own, i = 1001 + numbers.size());
+                creatures.put(i, new String[]{own, kind, null});
+            }
+            return i;
+        }
+    }
+
+    private CompletableFuture<Map<String, Object>> now(String line) {
         try { room.acquire(); } catch (InterruptedException e) { return failed(new Refused("stopped")); }
         WebSocket game = ws;
         if (game == null) {
@@ -73,7 +116,7 @@ final class Game {
             } else answer.complete(body);
         });
         try {
-            send(game, "commandRequest", id, "{\"version\": 1, \"commandLine\": " + Json.quote(line) + ", \"origin\": {\"type\": \"player\"}}");
+            send(game, "commandRequest", id, "{\"version\": " + Math.max(1, version) + ", \"commandLine\": " + Json.quote(line) + ", \"origin\": {\"type\": \"player\"}}");
         } catch (IOException e) { reply.completeExceptionally(new Refused("the game has disconnected")); }
         // It may have gone between the look above and the put.
         if (ws != game) reply.completeExceptionally(new Refused("the game has disconnected"));
@@ -120,10 +163,26 @@ final class Game {
         ws.close();
         ws = null;
         tag = null;
+        version = 0;
+        creatures.clear();
+        synchronized (numbers) { numbers.clear(); }
+        flights.clear();
+        having.clear();
         for (CompletableFuture<Map<String, Object>> f : waiting.values()) f.completeExceptionally(new Refused("the game has disconnected"));
     }
 
     void close() { WebSocket w = ws; if (w != null) w.close(); }
+
+    /** Has the game do it. When the bridge does, Minecraft 1.26.71 may cut off the next /connect as soon as it is there. */
+    void hangUp() {
+        WebSocket w = ws;
+        if (w == null) return;
+        try {
+            send(w, "commandRequest", UUID.randomUUID().toString(), "{\"version\": 1, \"commandLine\": \"closewebsocket\", \"origin\": {\"type\": \"player\"}}");
+            for (int i = 0; i < 20 && ws == w; i++) Thread.sleep(100);
+        } catch (IOException | InterruptedException e) { /* it has gone */ }
+        close();
+    }
 
     private void received(Map<String, Object> message) {
         Map<String, Object> header = Json.map(message.get("header")), body = Json.map(message.get("body"));
@@ -132,6 +191,7 @@ final class Game {
             close();        // sending more after this seems to be what crashed Minecraft
             return;
         }
+        if (version == 0 && header.get("version") instanceof Long && (Long) header.get("version") > 1) version = (Long) header.get("version");
         Object id = header.get("requestId");
         CompletableFuture<Map<String, Object>> reply = id == null ? null : waiting.get(id.toString());
         if (reply != null) { reply.complete(body); return; }
