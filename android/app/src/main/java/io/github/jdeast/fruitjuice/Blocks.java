@@ -74,6 +74,73 @@ final class Blocks {
         return found;
     }
 
+    static List<String> list(String table) {
+        List<String> all = new ArrayList<>();
+        Object found = tables.get(table);
+        if (found instanceof List) for (Object o : (List<?>) found) all.add(o.toString());
+        return all;
+    }
+
+    /** Why Bedrock cannot do this, to go after "is not supported in Bedrock" */
+    static String why(String command) {
+        String why = look("impossible", command, "");
+        return why.isEmpty() ? "" : ": " + why;
+    }
+
+    /** evocation_illager => EVOKER */
+    static String javaCreature(String kind) {
+        if (kind.endsWith("_v2")) kind = kind.substring(0, kind.length() - 3);
+        Collection<Object> old = Json.map(tables.get("numbered")).values();
+        for (Map.Entry<String, Object> e : Json.map(tables.get("creatures")).entrySet())
+            if (kind.equals(e.getValue()) && old.contains(e.getKey())) return e.getKey();
+        return kind.toUpperCase(Locale.ROOT);
+    }
+
+    /** Each kind that can be spawned, as FruitJuice lists them: 90,PIG|ALLAY,ALLAY */
+    static String creatures() {
+        Map<String, String> old = new HashMap<>();
+        for (String n : Json.map(tables.get("numbered")).keySet())
+            try { old.put(creature(n), n); } catch (Refused e) { /* not in Bedrock */ }
+        List<String> all = new ArrayList<>();
+        for (String kind : list("summoned")) all.add(old.getOrDefault(kind, javaCreature(kind)) + "," + javaCreature(kind));
+        return String.join("|", all);
+    }
+
+    /** RED_BED => bed, 14 */
+    static String[] item(String item) throws Refused {
+        String name = item.trim().toUpperCase(Locale.ROOT);
+        if (!name.matches("[A-Z0-9_]+")) throw new Refused("there is no item called " + item.trim());
+        String[] found = look("items", name, name.toLowerCase(Locale.ROOT)).split(" ");
+        return new String[]{found[0], found.length > 1 ? found[1] : "0"};
+    }
+
+    /** The name Bedrock has for what getBlock answered, or null. */
+    static String named(String java) {
+        if (!java.matches("[A-Z0-9_]+")) return null;
+        String name = look("names", java, java.toLowerCase(Locale.ROOT));
+        return name.isEmpty() ? null : name;
+    }
+
+    /** The states that a block of this name may have: how FruitJuice calls it, then each value and Bedrock's way to write it. */
+    static List<Map.Entry<String, Map<String, Object>>> readable(String name) {
+        List<Map.Entry<String, Map<String, Object>>> all = new ArrayList<>();
+        if (name.equals("air")) return all;
+        for (Object family : (List<?>) tables.getOrDefault("facings", Collections.emptyList())) {
+            List<?> f = (List<?>) family;
+            if (!Pattern.compile(f.get(0).toString()).matcher(name).find()) continue;
+            for (Object way : (List<?>) f.get(1)) {
+                Map<String, Object> texts = new LinkedHashMap<>();
+                for (Map.Entry<String, Object> e : Json.map(way).entrySet()) texts.put(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+                if (!texts.values().toString().contains("pillar_axis")) all.add(new AbstractMap.SimpleEntry<>("facing", texts));
+            }
+            break;
+        }
+        Object states = tables.get("states");
+        if (states instanceof List) for (Object state : (List<?>) states)
+            all.add(new AbstractMap.SimpleEntry<>(((List<?>) state).get(0).toString(), Json.map(((List<?>) state).get(1))));
+        return all;
+    }
+
     /**
      * What to look for to remove these: also what /summon cannot make, but never players. The
      * villagers that the game makes are its villager_v2.

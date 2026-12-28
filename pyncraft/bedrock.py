@@ -29,6 +29,8 @@ import re
 import struct
 import uuid
 
+from .bedrock_names import BLOCKS, ITEMS, SUMMONED
+
 GAME_PORT, SCRATCH_PORT, PYTHON_PORT = 14712, 14711, 4711
 
 # "localhost" is either of these, and which one is tried first is up to Windows.
@@ -49,6 +51,30 @@ FULL = 20
 HEALING = 1.2
 # /querytarget gives the height of a player's eyes, not of their feet.
 EYE_HEIGHT = 1.62
+# Commands are in the grammar of a version of Minecraft, and sent with it. The
+# oldest always works, but it does not know how to write block states, and drops
+# them without a word. So use the version that the game says it is. Never make
+# one up: that hung Minecraft 1.26.71.
+OLDEST = 1
+A_TICK = 0.05
+MAX_EXPLOSION = 20
+DIMENSIONS = ["overworld", "nether", "the_end"]
+# FruitJuice searches for creatures in at most 128 by 128 blocks.
+MAX_SEARCH = 128
+
+# What Bedrock has no command for, and why, since that is the first question.
+IMPOSSIBLE = {
+    "world.setSign": "it has no command that writes on a sign",
+    "world.setWallSign": "it has no command that writes on a sign",
+    "world.getSign": "it has no command that reads a sign",
+    "world.setBook": "it has no command that writes a book",
+    "world.getContainer": "it has no command that looks inside a chest",
+    "world.setPicture": "it has no command that draws a map",
+    "player.getHealth": "it does not tell anybody a player's health",
+    "player.getFoodLevel": "it does not tell anybody how hungry a player is",
+    "events.block.hits": "it says that a player hit something, but not where",
+    "events.arrow.hits": "it does not say where arrows land",
+}
 
 # The names that differ, for blocks a name alone can place. They were worked out
 # from Geyser's table for Java 26.3 and Bedrock 1.26.70. Bedrock says so when it
@@ -102,6 +128,19 @@ JAVA_TO_BEDROCK.update({color + kind: "" for kind in ("_BED", "_BANNER", "_WALL_
     "WHITE", "ORANGE", "MAGENTA", "LIGHT_BLUE", "YELLOW", "LIME", "PINK", "GRAY",
     "LIGHT_GRAY", "CYAN", "PURPLE", "BLUE", "BROWN", "GREEN", "RED", "BLACK")})
 
+# Bedrock has no block for these, or will not put one down alone. All of the rest
+# in Java's list were tried in Minecraft 1.26.71.
+JAVA_TO_BEDROCK.update(dict.fromkeys((
+    "BUBBLE_COLUMN", "END_GATEWAY", "MOVING_PISTON", "PISTON_HEAD", "POWDER_SNOW_CAULDRON", "SOUL_FIRE",
+    "TEST_BLOCK", "TEST_INSTANCE_BLOCK", "WATER_CAULDRON", *("POTTED_" + plant for plant in (
+        "ACACIA_SAPLING", "ALLIUM", "AZALEA_BUSH", "AZURE_BLUET", "BAMBOO", "BIRCH_SAPLING", "BLUE_ORCHID",
+        "BROWN_MUSHROOM", "CACTUS", "CHERRY_SAPLING", "CLOSED_EYEBLOSSOM", "CORNFLOWER", "CRIMSON_FUNGUS",
+        "CRIMSON_ROOTS", "DANDELION", "DARK_OAK_SAPLING", "DEAD_BUSH", "FERN", "FLOWERING_AZALEA_BUSH",
+        "GOLDEN_DANDELION", "JUNGLE_SAPLING", "LILY_OF_THE_VALLEY", "MANGROVE_PROPAGULE", "OAK_SAPLING",
+        "OPEN_EYEBLOSSOM", "ORANGE_TULIP", "OXEYE_DAISY", "PALE_OAK_SAPLING", "PINK_TULIP", "POPLAR_SAPLING",
+        "POPPY", "RED_MUSHROOM", "RED_TULIP", "SPRUCE_SAPLING", "TORCHFLOWER", "WARPED_FUNGUS", "WARPED_ROOTS",
+        "WHITE_TULIP", "WITHER_ROSE"))), ""))
+
 # Bedrock tells us what a block is by the name on its tooltip, in the game's
 # language. In English most are the Java names with spaces; "Block of Gold" and
 # these are not.
@@ -110,6 +149,10 @@ SHOWN_AS = {
     "LAPIS_LAZULI_BLOCK": "LAPIS_BLOCK", "LAPIS_LAZULI_ORE": "LAPIS_ORE", "CHAIN": "IRON_CHAIN", "CROPS": "WHEAT",
     "DEEPSLATE_LAPIS_LAZULI_ORE": "DEEPSLATE_LAPIS_ORE", "WAXED_BLOCK_OF_COPPER": "WAXED_COPPER_BLOCK",
     "SMOOTH_QUARTZ_BLOCK": "SMOOTH_QUARTZ", "SMOOTH_STONE_BRICKS": "STONE_BRICKS", "PORTAL": "NETHER_PORTAL",
+    "CAKE_WITH_CANDLE": "CANDLE_CAKE", "BEETROOT": "BEETROOTS",
+    "INFESTED_CHISELED_STONE_BRICK": "INFESTED_CHISELED_STONE_BRICKS",
+    "INFESTED_CRACKED_STONE_BRICK": "INFESTED_CRACKED_STONE_BRICKS",
+    "INFESTED_MOSSY_STONE_BRICK": "INFESTED_MOSSY_STONE_BRICKS",
     "LIT_FURNACE": "FURNACE", "LIT_BLAST_FURNACE": "BLAST_FURNACE", "LIT_SMOKER": "SMOKER",
     "LIT_REDSTONE_LAMP": "REDSTONE_LAMP", "LIT_REDSTONE_ORE": "REDSTONE_ORE",
     "LIT_DEEPSLATE_REDSTONE_ORE": "DEEPSLATE_REDSTONE_ORE", "DAYLIGHT_DETECTOR_INVERTED": "DAYLIGHT_DETECTOR",
@@ -184,6 +227,7 @@ class WebSocket:
                 data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
             kind = first & 0x0F
             if kind == 8:
+                self._frame(8, data[:2])
                 return None
             if kind == 9:
                 self._frame(10, data)
@@ -203,6 +247,11 @@ class WebSocket:
             head += b"\x7f" + struct.pack(">Q", n)
         self.writer.write(head + data)
 
+    def close(self):
+        """Say goodbye first, as anybody should."""
+        self._frame(8, struct.pack(">H", 1000))
+        self.writer.close()
+
     async def send(self, text):
         self._frame(1, text.encode("utf-8"))
         await self.writer.drain()
@@ -220,7 +269,8 @@ class Game:
         self.sessions = set()
         self.ways = {}          # block => which of its facings() worked
         self.healths = {}       # player => the last call that set their health
-        self.tag = None         # what marks the creatures spawned from here
+        self.forget()
+        self.chests = asyncio.Lock()        # two may not look for a free slot at once
         self.logfile = logfile
 
     def note(self, way, text):
@@ -237,13 +287,29 @@ class Game:
 
     async def command(self, line):
         """Run one command => the body of the reply. Raises Refused."""
+        if self.ws is not None and not self.known.is_set():
+            await self.known.wait()         # everybody waits, or they get out of order
+        return await self._command(line)
+
+    async def _learn(self):
+        """Any answer says the version."""
+        known = self.known
+        try:
+            await self._command("list")
+        except Refused:
+            pass
+        finally:
+            self.version = self.version or OLDEST
+            known.set()
+
+    async def _command(self, line):
         async with self.room:
             if self.ws is None:
                 raise Refused("no game is connected. In Minecraft, type /connect localhost:%d" % GAME_PORT)
             request = str(uuid.uuid4())
             reply = self.waiting[request] = asyncio.get_running_loop().create_future()
             try:
-                await self._send("commandRequest", {"version": 1, "commandLine": line,
+                await self._send("commandRequest", {"version": self.version or OLDEST, "commandLine": line,
                                                     "origin": {"type": "player"}}, request)
                 body = await asyncio.wait_for(reply, TIMEOUT)
             except asyncio.TimeoutError:
@@ -270,6 +336,7 @@ class Game:
         log("Minecraft is connected. Say  test  in the game's chat to try it.")
         try:
             await self._send("subscribe", {"eventName": "PlayerMessage"}, str(uuid.uuid4()))
+            self.learning = asyncio.ensure_future(self._learn())
             while (text := await ws.receive()) is not None:
                 self.note("<", text)
                 try:
@@ -283,17 +350,51 @@ class Game:
                 self._drop()
                 log("Minecraft has disconnected.")
 
+    def forget(self):
+        """What is only true of the world that was connected."""
+        self.tag = None         # what marks the creatures spawned from here
+        self.version = None     # what the game calls itself
+        self.known = asyncio.Event()
+        self.creatures = {}     # number => [Bedrock's own number, kind, tag or None]
+        self.numbers = {}       # and Bedrock's own number => number
+        self.flights = {}       # who => their speed, while they are in the air
+        self.having = {}        # block => which of its readable() states it has
+
+    def number(self, own, kind):
+        """The number a script knows a creature by. Players have the low ones."""
+        if own not in self.numbers:
+            self.numbers[own] = 1001 + len(self.numbers)
+            self.creatures[self.numbers[own]] = [own, kind, None]
+        return self.numbers[own]
+
+    async def hang_up(self):
+        """Have the game do it. When the bridge does, Minecraft 1.26.71 may
+        cut off the next /connect as soon as it is there."""
+        ws = self.ws
+        if ws is None:
+            return
+        await self._send("commandRequest", {"version": OLDEST, "commandLine": "closewebsocket",
+                                            "origin": {"type": "player"}}, str(uuid.uuid4()))
+        for _ in range(20):
+            if self.ws is not ws:
+                return
+            await asyncio.sleep(0.1)
+        self._drop()
+
     def _drop(self):
         """Hang up on the game, and tell whoever is waiting for it."""
-        self.ws.writer.close()
+        self.ws.close()
         self.ws = None
-        self.tag = None
+        self.known.set()        # and whoever waits for that is told that it has gone
+        self.forget()
         for reply in self.waiting.values():
             if not reply.done():
                 reply.set_exception(ConnectionResetError())
 
     def _received(self, message):
         header, body = message.get("header", {}), message.get("body", {})
+        if self.version is None and isinstance(header.get("version"), int) and header["version"] > OLDEST and self.ws is not None:
+            self.version = header["version"]
         reply = self.waiting.get(header.get("requestId"))
         if reply is not None:
             if not reply.done():
@@ -313,16 +414,89 @@ class Game:
         for session in self.sessions:
             session.chats.append((who, said))
 
-    async def where(self, player="@s"):
+    async def details(self, target):
+        """Where these are, and which way they face"""
+        details = (await self.command("querytarget " + target)).get("details") or []
+        return json.loads(details) if isinstance(details, str) else details
+
+    async def found(self, target):
+        """The same, when there may be none"""
+        try:
+            return await self.details(target)
+        except Refused as e:
+            if re.search("No targets|Syntax", str(e)):      # or no such kind, in this version
+                return []
+            raise
+
+    async def where(self, who="@s"):
         """(x, y of the feet, z, yaw)"""
-        body = await self.command("querytarget " + player)
-        details = body.get("details")
-        if isinstance(details, str):
-            details = json.loads(details)
+        details = await self.details(who)
         if not details:
             raise Refused("Minecraft did not say where the player is")
         place = details[0]["position"]
-        return place["x"], place["y"] - EYE_HEIGHT, place["z"], details[0].get("yRot", 0.0) % 360
+        eyes = 0 if who.startswith("@e") else EYE_HEIGHT
+        return place["x"], place["y"] - eyes, place["z"], details[0].get("yRot", 0.0) % 360
+
+    async def pitch(self, who):
+        """It is not in /querytarget. But selectors can ask for a range of it,
+        so ask about all of them, and then about tenths of the one that fits."""
+        low, step = -90.0, 10.0
+        for _ in range(3):
+            tries = [low + step * i for i in range(18 if step == 10 else 10)]
+            found = await asyncio.gather(*[self.command("testfor " + selected(who, "rxm=%.2f,rx=%.2f" % (t, t + step)))
+                                           for t in tries], return_exceptions=True)
+            hit = [t for t, f in zip(tries, found) if not isinstance(f, Exception)]
+            if not hit:
+                raise Refused("Minecraft did not say where they are looking")
+            low, step = hit[0], step / 10
+        return round(low + step * 5, 2)
+
+    async def turn(self, who, yaw, pitch):
+        await self.move(who, "~ ~ ~ %s %s" % (yaw, pitch))
+
+    async def move(self, who, where):
+        """Teleport from where they are. In a plain /tp, ~ is whoever typed /connect."""
+        if who == "@s":
+            await self.command("tp @s " + where)
+        else:
+            await self.command("execute as %s at @s run tp @s %s" % (selected(who), where))
+
+    def push(self, who, x, y, z):
+        """Bedrock cannot throw anybody, so carry them along the way they would
+        have gone. Another push in the air adds to the first."""
+        if who in self.flights:
+            speed = self.flights[who]
+            speed[:] = [a + b for a, b in zip(speed, (x, y, z))]
+        else:
+            self.flights[who] = [x, y, z]
+            self.flying = asyncio.ensure_future(self._fly(who, self.flights[who]))
+
+    async def _fly(self, who, speed):
+        async def step(x, y, z):
+            try:
+                await self.move(who, "~%.3f ~%.3f ~%.3f true" % (x, y, z))
+                return True
+            except Refused:
+                return False
+        clock = asyncio.get_running_loop()
+        due = clock.time()
+        try:
+            for _ in range(400):
+                x, y, z = speed
+                if not await step(x, y, z):
+                    # Up along a wall, or on along a ceiling, or landed.
+                    if (x or z) and await step(0, y, 0):
+                        speed[0] = speed[2] = 0
+                    elif y > 0 and await step(x, 0, z):
+                        speed[1] = 0
+                    else:
+                        return
+                speed[:] = speed[0] * .91, (speed[1] - .08) * .98, speed[2] * .91
+                due += A_TICK
+                await asyncio.sleep(max(0, due - clock.time()))
+        finally:
+            if self.flights.get(who) is speed:
+                del self.flights[who]
 
 
 # ── FruitJuice's commands, in Bedrock's ──────────────────────────────────────
@@ -338,6 +512,10 @@ def block_name(name):
     if not found:
         raise Refused(name + " cannot be placed in Bedrock by a program")
     return found
+
+
+def new_tag():
+    return "pyncraft_" + uuid.uuid4().hex[:12]
 
 
 DIRECTIONS = ("NORTH", "SOUTH", "EAST", "WEST", "UP", "DOWN")
@@ -365,6 +543,10 @@ FACINGS = [
     ("^lever$", [_ways('"lever_direction"="%s"', "north", "south", "east", "west")]),
     ("coral_wall_fan$", [_ways('"coral_direction"=%d', 2, 3, 1, 0)]),
     ("^amethyst_cluster$|_amethyst_bud$", [_ways('"minecraft:block_face"="%s"', "north", "south", "east", "west", "up", "down")]),
+    # These take up and down without a word, and then face any way they like.
+    ("^(blast_)?furnace$|^smoker$|^stonecutter_block$|^ladder$|^(ender_|trapped_)?chest$",
+     [_ways('"minecraft:cardinal_direction"="%s"', "north", "south", "east", "west"),
+      _ways('"facing_direction"=%d', 2, 3, 5, 4)]),
     # Not in the block's states.
     ("shulker_box$", []),
     ("", [_ways('"minecraft:cardinal_direction"="%s"', "north", "south", "east", "west"),
@@ -426,6 +608,21 @@ def creature(kind):
     return found
 
 
+def java_creature(kind):
+    """evocation_illager => EVOKER"""
+    kind = kind[:-3] if kind.endswith("_v2") else kind
+    return next((java for java, bedrock in CREATURES.items() if bedrock == kind and java in NUMBERED.values()), kind.upper())
+
+
+def item_name(item):
+    """RED_BED => (bed, 14)"""
+    name = item.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9_]+", name):
+        raise Refused("there is no item called " + item.strip())
+    name, _, data = ITEMS.get(name, name.lower()).partition(" ")
+    return name, int(data or 0)
+
+
 def removable(kind):
     """What to look for to remove these: also what /summon cannot make, but
     never players. The villagers that the game makes are its villager_v2."""
@@ -445,7 +642,8 @@ def tables():
     """What the Android app's bridge has to know about Bedrock. It gets these
     from here, so that they are written down once."""
     return {"names": JAVA_TO_BEDROCK, "shown": SHOWN_AS, "facings": FACINGS,
-            "numbered": {str(n): name for n, name in NUMBERED.items()}, "creatures": CREATURES}
+            "numbered": {str(n): name for n, name in NUMBERED.items()}, "creatures": CREATURES,
+            "blocks": BLOCKS, "items": ITEMS, "summoned": SUMMONED, "states": STATES, "impossible": IMPOSSIBLE}
 
 
 def facings(name, facing):
@@ -485,6 +683,33 @@ def bedrock_block(block, facing=None):
     return name, ["[%s]" % ",".join(fixed + w) if fixed + w else "" for w in ways]
 
 
+# What setBlock can take back, as FruitJuice writes it, and as Bedrock does.
+STATES = [
+    ["half", {"top": '"upside_down_bit"=true', "bottom": '"upside_down_bit"=false'}],
+    ["type", {"top": '"minecraft:vertical_half"="top"', "bottom": '"minecraft:vertical_half"="bottom"'}],
+    ["open", {"true": '"open_bit"=true', "false": '"open_bit"=false'}],
+    ["axis", {a: '"pillar_axis"="%s"' % a for a in "xyz"}],
+]
+
+
+def readable(name):
+    """The states that a block of this name may have, as in STATES"""
+    if name == "air":
+        return []
+    ways = next(ways for pattern, ways in FACINGS if re.search(pattern, name))
+    return [["facing", {d.lower(): text for d, text in way.items()}] for way in ways
+            if not any("pillar_axis" in text for text in way.values())] + STATES
+
+
+def selected(who, more=""):
+    """@s, "Steve" or @e[tag=x], and what else has to be true => one selector"""
+    if who.startswith('"'):
+        who = "@a[name=%s]" % who
+    if not more:
+        return who
+    return who[:-1] + "," + more + "]" if who.endswith("]") else who + "[" + more + "]"
+
+
 def quoted(text):
     """A player's name for a command line. Names cannot hold a quote."""
     return '"' + str(text).replace('"', "").replace("\n", " ") + '"'
@@ -514,6 +739,11 @@ def boxes(x1, y1, z1, x2, y2, z2):
         for y in range(lo[1], hi[1] + 1, 32):
             for z in range(lo[2], hi[2] + 1, 32):
                 yield (x, y, z, min(x + 31, hi[0]), min(y + 31, hi[1]), min(z + 31, hi[2]))
+
+
+SHOWN_AS.update({"CAKE_WITH_%s_CANDLE" % color: color + "_CANDLE_CAKE" for color in (
+    "WHITE", "ORANGE", "MAGENTA", "LIGHT_BLUE", "YELLOW", "LIME", "PINK", "GRAY",
+    "LIGHT_GRAY", "CYAN", "PURPLE", "BLUE", "BROWN", "GREEN", "RED", "BLACK")})
 
 
 def shown_name(text):
@@ -570,7 +800,8 @@ class Session:
         # Clients expect the failures of earlier setters before this answer.
         await self.settle()
         if getter is None:
-            await self.reply("Fail,%s is not supported in Bedrock." % name)
+            why = IMPOSSIBLE.get(name)
+            await self.reply("Fail,%s is not supported in Bedrock%s." % (name, ": " + why if why else ""))
             return
         await self.reply(await self._answer(name, getter, args, True))
 
@@ -644,6 +875,106 @@ class Session:
         return ",".join(await asyncio.gather(*[self.get_world_getBlock(x, y, z)
                                                for y in ys for x in xs for z in zs]))
 
+    async def states(self, x, y, z):
+        """OAK_STAIRS[facing=east;half=top], as setBlock takes it"""
+        java = await self.get_world_getBlock(x, y, z)
+        try:
+            name = block_name(java)
+        except Refused:
+            return java
+        kinds, look = readable(name), "testforblock %d %d %d %s" % (*at(x, y, z), name)
+
+        async def answers(texts):
+            return await asyncio.gather(*[self.game.command("%s [%s]" % (look, text)) for text in texts],
+                                        return_exceptions=True)
+        if name not in self.game.having:
+            # Whether it knows the state, and not whether it has this value.
+            known = await answers([next(iter(texts.values())) for _, texts in kinds])
+            self.game.having[name] = [kind for kind, e in zip(kinds, known)
+                                      if not re.search("nvalid|Syntax", str(e) if isinstance(e, Exception) else "")]
+        found = {}
+        for key, texts in self.game.having[name]:
+            for value, answer in zip(texts, await answers(texts.values())):
+                if not isinstance(answer, Exception):
+                    found.setdefault(key, value)
+        return java + ("[%s]" % ";".join("%s=%s" % f for f in found.items()) if found else "")
+
+    async def get_world_getBlockData(self, x, y, z):
+        return "minecraft:" + (await self.states(x, y, z)).lower().replace(";", ",")
+
+    async def get_world_getBlocksData(self, x1, y1, z1, x2, y2, z2):
+        a, b = at(x1, y1, z1), at(x2, y2, z2)
+        xs, ys, zs = [range(min(p, q), max(p, q) + 1) for p, q in zip(a, b)]
+        volume = len(xs) * len(ys) * len(zs)
+        if volume > MAX_READ // 5:
+            raise Refused("that region is %d blocks; the most Bedrock can read at once with their states is %d"
+                          % (volume, MAX_READ // 5))
+        found = [await self.states(x, y, z) for y in ys for x in xs for z in zs]
+        kinds = list(dict.fromkeys(found))
+        return "|".join(kinds) + "/" + ",".join(str(kinds.index(f)) for f in found)
+
+    async def get_world_getBlockTypes(self):
+        return ",".join(BLOCKS)
+
+    async def do_world_setContainerItem(self, x, y, z, slot, item, amount=1):
+        await self.fill_slot(at(x, y, z), "%d" % int(slot), item, amount)
+
+    async def fill_slot(self, where, slot, item, amount):
+        name, data = item_name(item)
+        amount = 1 if name == "air" else whole(amount)
+        try:
+            await self.game.command("replaceitem block %d %d %d slot.container %s %s %d %d" % (*where, slot, name, amount, data))
+        except Refused as e:
+            if 'Unexpected "%s"' % name in str(e):
+                raise Refused("there is no item called " + item.strip()) from None
+            raise
+
+    async def get_world_addContainerItem(self, x, y, z, item, amount=1):
+        """In the first empty slot => its number. Bedrock does not say what is in
+        a chest, but it can be told not to replace anything."""
+        async with self.game.chests:
+            for slot in range(54):
+                try:
+                    await self.fill_slot(at(x, y, z), "%d keep" % slot, item, amount)
+                    return slot
+                except Refused as e:
+                    if "must be a value" in str(e):
+                        break
+                    if "replace none slot" not in str(e):
+                        raise
+        raise Refused("there is no room left in the chest at %d,%d,%d" % at(x, y, z))
+
+    async def do_world_createExplosion(self, x, y, z, power=4):
+        """Bedrock's explosions come from things that explode. TNT waits four
+        seconds, so it is a minecart with TNT, or an End crystal for a big one."""
+        power, where = float(power), at(x, y, z)
+        if not power >= 0:
+            raise Refused("explosion power must be a positive number, got %s" % power)
+        if power > MAX_EXPLOSION:
+            raise Refused("explosion power %s is too big; the most is %d (TNT is 4)" % (power, MAX_EXPLOSION))
+        if power < 5:
+            await self.game.command("summon tnt_minecart %d %d %d ~ ~ minecraft:on_instant_prime" % where)
+        else:
+            await asyncio.gather(self.game.command("summon ender_crystal %d %d %d" % where),
+                                 self.game.command("damage @e[type=ender_crystal,x=%d,y=%d,z=%d,r=2,c=1] 1" % where))
+
+    # The world is always the one the player is in, since the rest is not loaded.
+
+    async def get_world_getWorlds(self):
+        return "|".join(DIMENSIONS)
+
+    async def get_world_getCurrentWorld(self):
+        return await self.get_player_getWorld()
+
+    async def get_world_setWorld(self, name):
+        wanted = name.strip().lower()
+        wanted = {"world": "overworld", "world_nether": "nether", "world_the_end": "the_end"}.get(wanted, wanted)
+        if wanted not in DIMENSIONS:
+            raise Refused("there is no world called %s. There are %s" % (name.strip(), ", ".join(DIMENSIONS)))
+        if wanted != await self.get_world_getCurrentWorld():
+            raise Refused("Bedrock only builds where the player is, so go to %s first" % wanted)
+        return wanted
+
     async def get_world_getHeight(self, x, z):
         x, _, z = at(x, 0, z)
         body = await self.game.command("gettopsolidblock %d 319 %d" % (x, z))
@@ -701,10 +1032,43 @@ class Session:
         await self.game.command("tp %s %d %d %d" % (who, *at(x, y, z)))
 
     async def do_player_setDirection(self, *args):
-        who, along = self.who(args, 3)
+        await self.set_direction(*self.who(args, 3))
+
+    async def set_direction(self, who, along):
         x, y, z = map(float, along)
-        await self.game.command("tp %s ~ ~ ~ %.2f %.2f" % (
-            who, math.degrees(math.atan2(-x, z)), math.degrees(-math.atan2(y, math.hypot(x, z)))))
+        await self.game.turn(who, "%.2f" % math.degrees(math.atan2(-x, z)),
+                             "%.2f" % math.degrees(-math.atan2(y, math.hypot(x, z))))
+
+    async def get_player_getDirection(self, *args):
+        return await self.direction(self.who(args, 0)[0])
+
+    async def direction(self, who):
+        (*_, yaw), pitch = await asyncio.gather(self.game.where(who), self.game.pitch(who))
+        yaw, pitch = math.radians(yaw), math.radians(pitch)
+        return "%.4f,%.4f,%.4f" % (-math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch))
+
+    async def do_player_setRotation(self, *args):
+        who, (yaw,) = self.who(args, 1)
+        await self.game.turn(who, "%.2f" % float(yaw), "~")
+
+    async def do_player_setPitch(self, *args):
+        who, (pitch,) = self.who(args, 1)
+        await self.game.turn(who, "~", "%.2f" % float(pitch))
+
+    async def get_player_getPitch(self, *args):
+        return await self.game.pitch(self.who(args, 0)[0])
+
+    async def do_player_addForce(self, *args):
+        who, push = self.who(args, 3)
+        self.game.push(who, *map(float, push))
+
+    get_player_getAbsPos, do_player_setAbsPos = get_player_getPos, do_player_setPos
+
+    async def get_player_getWorld(self, *args):
+        details = await self.game.details(self.who(args, 0)[0])
+        if not details:
+            raise Refused("Minecraft did not say where the player is")
+        return DIMENSIONS[details[0].get("dimension", 0)]
 
     async def do_player_setHealth(self, *args):
         """Bedrock can neither set nor read it, only heal and hurt. So heal all
@@ -720,10 +1084,17 @@ class Session:
                 await self.game.command("damage %s %d magic" % (who, hurt))
 
     async def do_player_setFoodLevel(self, *args):
+        """Bedrock can only fill it, and make them hungry. So fill it, and then
+        take off the rest: a second of hunger costs 1/40 for each level of it."""
         who, (food,) = self.who(args, 1)
-        if whole(food) < FULL:
-            raise Refused("Bedrock can only fill food all the way up, which is %d" % FULL)
+        less = FULL - min(FULL, max(0, whole(food)))
+        latest = self.game.healths[who + " food"] = object()
         await self.game.command("effect %s saturation 1 20 true" % who)
+        if less:
+            await asyncio.sleep(HEALING)
+            if self.game.healths[who + " food"] is latest:
+                seconds = math.ceil(less * 40 / 250)
+                await self.game.command("effect %s hunger %d %d true" % (who, seconds, math.ceil(less * 40 / seconds)))
 
     async def do_player_sendTitle(self, *args):
         who, (title, sub, fade_in, stay, fade_out) = self.who(args, 5)
@@ -748,22 +1119,151 @@ class Session:
         self.chats = []
 
     async def get_entity_getName(self, i):
-        return self.names[int(i)]
+        if int(i) in self.names:
+            return self.names[int(i)]
+        return (await self.game.command("testfor " + await self.creature(i)))["victim"][0]
+
+    async def creature(self, i):
+        """A number from spawnEntity, getEntities or getPlayerIds => who that is,
+        for a command. Bedrock has no selector for its own numbers, so a creature
+        that is asked about gets a tag."""
+        i = int(i)
+        if i in self.names:
+            return quoted(self.names[i])
+        if i not in self.game.creatures:
+            raise Refused("there is no entity %d" % i)
+        own, kind, tag = self.game.creatures[i]
+        if tag is not None:
+            return "@e[tag=%s]" % tag
+        tag = new_tag()
+        for _ in range(5):
+            here = [d["position"] for d in await self.game.found("@e[type=%s]" % kind) if d["uniqueId"] == own]
+            if not here:
+                break
+            p = here[0]
+            await self.quietly("tag @e[type=%s,x=%.3f,y=%.3f,z=%.3f,r=1,c=1] add %s" % (kind, p["x"], p["y"], p["z"], tag))
+            if [d["uniqueId"] for d in await self.game.found("@e[tag=%s]" % tag)] == [own]:
+                self.game.creatures[i][2] = tag
+                return "@e[tag=%s]" % tag
+            await self.quietly("tag @e[tag=%s] remove %s" % (tag, tag))     # another one was closer
+        raise Refused("entity %d is gone, or too far away" % i)
+
+    async def quietly(self, command):
+        """For when there may be nothing to do it to."""
+        try:
+            await self.game.command(command)
+        except Refused as e:
+            if "No targets" not in str(e):
+                raise
+
+    async def get_entity_getPos(self, i):
+        x, y, z, _ = await self.game.where(await self.creature(i))
+        return "%s,%s,%s" % (x, round(y, 3), z)
+
+    async def get_entity_getTile(self, i):
+        x, y, z, _ = await self.game.where(await self.creature(i))
+        return "%d,%d,%d" % at(x, y + 0.01, z)
+
+    async def get_entity_getRotation(self, i):
+        return (await self.game.where(await self.creature(i)))[3]
+
+    async def get_entity_getPitch(self, i):
+        return await self.game.pitch(await self.creature(i))
+
+    async def get_entity_getDirection(self, i):
+        return await self.direction(await self.creature(i))
+
+    async def do_entity_setPos(self, i, x, y, z):
+        await self.game.command("tp %s %.3f %.3f %.3f" % (await self.creature(i), float(x), float(y), float(z)))
+
+    async def do_entity_setTile(self, i, x, y, z):
+        await self.game.command("tp %s %d %d %d" % (await self.creature(i), *at(x, y, z)))
+
+    async def do_entity_setDirection(self, i, x, y, z):
+        await self.set_direction(await self.creature(i), (x, y, z))
+
+    async def do_entity_setRotation(self, i, yaw):
+        await self.game.turn(await self.creature(i), "%.2f" % float(yaw), "~")
+
+    async def do_entity_setPitch(self, i, pitch):
+        await self.game.turn(await self.creature(i), "~", "%.2f" % float(pitch))
+
+    async def do_entity_addForce(self, i, x, y, z):
+        self.game.push(await self.creature(i), float(x), float(y), float(z))
+
+    async def get_entity_remove(self, i):
+        if int(i) in self.names:
+            raise Refused("a player cannot be removed, and %s is %s" % (i, self.names[int(i)]))
+        await self.game.command("kill " + await self.creature(i))
+        return i
+
+    async def get_world_getEntityTypes(self):
+        old = {creature(str(n)): n for n, name in NUMBERED.items() if CREATURES.get(name, name)}
+        return "|".join("%s,%s" % (old.get(kind, java_creature(kind)), java_creature(kind)) for kind in SUMMONED)
+
+    async def get_world_getEntities(self, x1, y1, z1, x2, y2, z2, kind=""):
+        """Bedrock says where things are, but not what they are. So go by what
+        they are called, and make sure by asking for only that kind."""
+        a, b = at(x1, y1, z1), at(x2, y2, z2)
+        low, high = [min(p, q) for p, q in zip(a, b)], [max(p, q) for p, q in zip(a, b)]
+        if high[0] - low[0] >= MAX_SEARCH or high[2] - low[2] >= MAX_SEARCH:
+            raise Refused("the most that can be searched is %d by %d blocks. Search it in parts" % (MAX_SEARCH, MAX_SEARCH))
+        # A block more all around, and then cut to size by where they stand.
+        box = "x=%d,y=%d,z=%d,dx=%d,dy=%d,dz=%d" % (*[v - 1 for v in low], *[h - l + 2 for l, h in zip(low, high)])
+        kinds, found = {}, []
+        if kind.strip():
+            for one in ["player"] if kind.strip().upper() == "PLAYER" else removable(kind):
+                some = await self.game.found("@e[type=%s,%s]" % (one, box))
+                kinds.update((d["uniqueId"], one) for d in some)
+                found += some
+        else:
+            found = await self.game.found("@e[%s]" % box)
+            unknown = {d["uniqueId"] for d in found}
+            called = (await self.game.command("testfor @e[%s]" % box)).get("victim", []) if found else []
+            guesses = {re.sub(r"\W+", "_", str(n).strip().lower()) for n in called}
+            likely = [k for k in SUMMONED if k in guesses] + ["player", "item", "villager_v2", "zombie_villager_v2"]
+            for some in likely, [k for k in SUMMONED + ["painting", "falling_block"] if k not in likely]:
+                if unknown:
+                    asked = await asyncio.gather(*[self.game.found("@e[type=%s,%s]" % (k, box)) for k in some])
+                    for one, those in zip(some, asked):
+                        kinds.update((d["uniqueId"], one) for d in those)
+                        unknown -= {d["uniqueId"] for d in those}
+        if "player" in kinds.values():
+            await self.players()
+        said = []
+        for d in found:
+            one, p = kinds.get(d["uniqueId"]), d["position"]
+            if one is None:             # it has gone since
+                continue
+            x, y, z = p["x"], round(p["y"] - (EYE_HEIGHT if one == "player" else 0), 3), p["z"]
+            if not all(l <= v <= h for l, v, h in zip(low, at(x, y + .01, z), high)):
+                continue
+            if one == "player":
+                called = (await self.game.command("testfor @a[x=%.3f,y=%.3f,z=%.3f,r=2,c=1]" % (x, y, z)))["victim"][0]
+                i = next((i for i, n in self.names.items() if n == called), 0)
+            else:
+                i = self.game.number(d["uniqueId"], one)
+            said.append("%d,%s,%s,%s,%s" % (i, java_creature(one), x, y, z))
+        return "|".join(said)
 
     async def get_world_spawnEntity(self, x, y, z, kind):
-        """Bedrock does not say which one it made, so mark it, for removeSpawned.
-        It is the one that was not there just before: a pet may be standing in
-        the same place. These go out together, so nothing has time to walk in."""
-        what, where, mine = creature(kind), at(x, y, z), await self.mark()
-        near = "tag @e[type=!player,x=%d,y=%d,z=%d,r=%%d%%s] %%s" % where
+        """Bedrock says its own number for the one it made, but no command takes
+        that. So tag it, and with whose it is, for removeSpawned. It is the one
+        that was not there just before: a pet may be standing in the same place.
+        These go out together, so nothing has time to walk in."""
+        what, where, mine, tag = creature(kind), at(x, y, z), await self.mark(), new_tag()
+        near = "tag @e[type=!player,x=%d,y=%d,z=%d,r=%%d%%s] add %%s" % where
         _, made, *_ = await asyncio.gather(
-            self.game.command(near % (4, "", "add pyncraft_before")),
+            self.game.command(near % (4, "", "pyncraft_before")),
             self.game.command("summon %s %d %d %d" % (what, *where)),
-            self.game.command(near % (2, ",tag=!pyncraft_before", "add " + mine)),
+            self.game.command(near % (2, ",tag=!pyncraft_before", tag)),
+            self.game.command("tag @e[tag=%s] add %s" % (tag, mine)),
             self.game.command("tag @e[tag=pyncraft_before] remove pyncraft_before"), return_exceptions=True)
         if isinstance(made, Exception):
             raise made
-        return -1
+        i = self.game.number(str(made.get("uId", tag)), what)
+        self.game.creatures[i][2] = tag
+        return i
 
     async def mark(self):
         """A tag for each player, since two may be programming in one world."""
@@ -775,21 +1275,14 @@ class Session:
             self.game.tag = "pyncraft_by_" + re.sub(r"\W", "_", name, flags=re.ASCII)
         return self.game.tag
 
-    async def kill(self, which):
-        try:
-            await self.game.command("kill @e[%s]" % which)
-        except Refused as e:
-            if "No targets" not in str(e):
-                raise
-
     async def get_world_removeEntities(self, x, y, z, distance, kind):
-        where = "x=%d,y=%d,z=%d,r=%d" % (*at(x, y, z), whole(distance))
+        where = "x=%.2f,y=%.2f,z=%.2f,r=%.2f" % tuple(map(float, (x, y, z, distance)))
         for name in removable(kind):
-            await self.kill("type=%s,%s" % (name, where))
+            await self.quietly("kill @e[type=%s,%s]" % (name, where))
         return ""
 
     async def get_world_removeSpawned(self):
-        await self.kill("type=!player,tag=" + await self.mark())
+        await self.quietly("kill @e[type=!player,tag=%s]" % await self.mark())
         return ""
 
 
@@ -893,9 +1386,12 @@ async def main():
     parser.add_argument("--log", help="write everything said to and by the game to this file")
     options = parser.parse_args()
     logfile = open(options.log, "a", encoding="utf-8") if options.log else None
-    _, servers = await run(THIS_COMPUTER if options.this_computer_only else None, logfile=logfile)
+    game, servers = await run(THIS_COMPUTER if options.this_computer_only else None, logfile=logfile)
     log("Ready. In a Bedrock world with cheats on, type:\n\n    /connect localhost:%d\n" % GAME_PORT)
-    await asyncio.gather(*[s.serve_forever() for s in servers])
+    try:
+        await asyncio.gather(*[s.serve_forever() for s in servers])
+    finally:
+        await game.hang_up()
 
 
 if __name__ == "__main__":
