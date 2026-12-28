@@ -1,6 +1,6 @@
 from base64 import b64encode
 from urllib.parse import quote, unquote
-from .connection import Connection
+from .connection import Connection, RequestError
 from .vec3 import Vec3
 from .event import BlockEvent, ChatEvent, ArrowHitEvent
 #from .entity import Entity
@@ -8,6 +8,7 @@ from .event import BlockEvent, ChatEvent, ArrowHitEvent
 from .util import flatten
 from warnings import warn
 from .logger import *
+import math
 import re
 import sys
 import time
@@ -309,6 +310,7 @@ class Minecraft:
     """The main class to interact with a running instance of Minecraft Pi."""
     def __init__(self, connection, playerId):
         self.conn = connection
+        self._spawned = []
 
         self.camera = CmdCamera(connection)
         self.entity = CmdEntity(connection)
@@ -793,7 +795,58 @@ class Minecraft:
 
     def spawnEntity(self, x:int, y:int, z:int, entityID:int) -> int:
         """Spawn entity (x,y,z,id,[data])"""
-        return int(self.conn.sendReceive(b"world.spawnEntity", x, y, z, entityID))
+        made = int(self.conn.sendReceive(b"world.spawnEntity", x, y, z, entityID))
+        if made > 0:                # Bedrock gives no number, and says -1
+            self._spawned.append(made)
+        return made
+
+    def _onBedrock(self, *command) -> bool:
+        """Bedrock removes by description, and has no way to list what is there.
+        FruitJuice lists, and removes by number. => False when it is FruitJuice"""
+        try:
+            self.conn.sendReceive(*command)
+            return True
+        except RequestError as e:
+            if "is not supported" not in str(e) or "in Bedrock" in str(e):
+                raise
+            return False
+
+    def _removeAll(self, ids) -> None:
+        for i in ids:
+            try:
+                self.entity.remove(i)
+            except RequestError:
+                pass                # gone already
+
+    def removeEntities(self, x:float, y:float, z:float, distance:float, entityType) -> None:
+        """Remove everything of one type within a distance, up to 50 blocks
+
+        For example removeEntities(*mc.player.getPos(), 20, "COW"). That is all of
+        them, including anybody's pets, but never players. In Bedrock they are
+        killed, so they may leave things behind. Needs FruitJuice 0.5.8, or the
+        Pyncraft app 0.7.2.
+        """
+        kind = str(getattr(entityType, "id", entityType)).strip()
+        if not 0 <= distance <= 50:
+            raise ValueError("the distance has to be from 0 to 50 blocks")
+        if kind.lower() in ("", "player", "minecraft:player"):
+            raise ValueError("say what to remove, which cannot be players")
+        if self._onBedrock(b"world.removeEntities", x, y, z, distance, kind):
+            return
+        here = (x, y, z)
+        low, high = [math.floor(v - distance) for v in here], [math.floor(v + distance) for v in here]
+        self._removeAll([i for i, _, at in self.getEntities(*low, *high, kind)
+                         if math.dist((at.x, at.y, at.z), here) <= distance])
+
+    def removeSpawned(self) -> None:
+        """Remove everything that spawnEntity made
+
+        On a FruitJuice server that is since this script connected. In Bedrock it
+        is also what you spawned before, wherever the world is loaded.
+        """
+        if not self._onBedrock(b"world.removeSpawned"):
+            ids, self._spawned = self._spawned, []
+            self._removeAll(ids)
     
     def createExplosion(self, x:int, y:int, z:int, power:int=4) -> None:
         self.conn.send(b"world.createExplosion", x, y, z, power)

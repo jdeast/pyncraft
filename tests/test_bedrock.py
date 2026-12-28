@@ -59,6 +59,22 @@ class PretendGame:
     def __init__(self):
         self.blocks, self.commands, self.subscribed = {}, [], False
         self.health, self.healed_at = 20, 0
+        self.creatures = []         # (kind, place, tags)
+
+    def selected(self, selector):
+        want = [w.partition("=")[::2] for w in re.fullmatch(r"@e\[(.*)\]", selector).group(1).split(",")]
+        middle = [int(dict(want).get(axis, 0)) for axis in "xyz"]
+
+        def fits(creature):
+            kind, place, tags = creature
+            for key, value in want:
+                no, value = value.startswith("!"), value.lstrip("!")
+                if key == "type" and (kind == value) == no or key == "tag" and (value in tags) == no:
+                    return False
+                if key == "r" and sum((a - b) ** 2 for a, b in zip(place, middle)) > int(value) ** 2:
+                    return False
+            return True
+        return [c for c in self.creatures if fits(c)]
 
     async def play(self, port):
         self.ws = await Client.open(port)
@@ -95,6 +111,18 @@ class PretendGame:
             self.health, self.healed_at = 20, time.monotonic() + 1
         if w[0] == "damage" and time.monotonic() > self.healed_at:
             self.health -= int(w[2])
+        if w[0] == "summon":
+            self.creatures.append((w[1], tuple(map(int, w[2:5])), set()))
+        if w[0] in ("tag", "kill"):
+            found = self.selected(w[1])
+            if not found:
+                return -2147352576, {"statusMessage": "No targets matched selector"}
+            if w[0] == "kill":
+                self.creatures = [c for c in self.creatures if not any(c is f for f in found)]
+            for _, _, tags in found if w[0] == "tag" else ():
+                (tags.add if w[2] == "add" else tags.discard)(w[3])
+        if w[0] == "getlocalplayername":
+            return 0, {"localplayername": "Steve the 2nd"}
         if w[0] == "querytarget":
             return 0, {"details": json.dumps([{"position": {"x": 1.5, "y": 65.62, "z": -3.5}, "yRot": -90.0}])}
         if w[0] == "list":
@@ -275,10 +303,68 @@ def test_creatures_by_number_and_by_name(bridge):
     for kind, name in [(entity.ENDER_DRAGON, "ender_dragon"), (63, "ender_dragon"), ("ENDER_DRAGON", "ender_dragon"),
                        (57, "zombie_pigman"), ("villager_v2", "villager_v2"), (120, "villager"), (27, "zombie_villager"), ("warden", "warden")]:
         mc.spawnEntity(1, 70, -3, kind)
-        assert bridge.commands[-1] == "summon %s 1 70 -3" % name
+        assert "summon %s 1 70 -3" % name in bridge.commands
     for kind, why in [(999, "no creature number 999"), (entity.GIANT, "Bedrock cannot spawn GIANT"), (26, "cannot spawn DRAGON_FIREBALL"), ("a pig", "no creature called a pig")]:
         with pytest.raises(RequestError, match=why):
             mc.spawnEntity(1, 70, -3, kind)
+
+
+def test_removing_what_was_spawned_and_nothing_else(bridge):
+    mc = connect(bridge)
+    bridge.creatures = [("wolf", (1, 70, -3), {"pet"}), ("player", (1, 70, -3), {"me"})]
+    mc.spawnEntity(1, 70, -3, "WOLF")
+    mc.spawnEntity(1, 70, -3, "WOLF")
+    mine = "pyncraft_by_Steve_the_2nd"
+    assert [t for _, _, t in bridge.creatures] == [{"pet"}, {"me"}, {mine}, {mine}]
+    mc.removeSpawned()
+    assert [t for _, _, t in bridge.creatures] == [{"pet"}, {"me"}]
+    mc.removeSpawned()                      # nothing left is not a failure
+
+
+def test_removing_a_kind_nearby(bridge):
+    mc = connect(bridge)
+    bridge.creatures = [("cow", (0, 70, 0), set()), ("cow", (30, 70, 0), set()), ("pig", (0, 70, 0), set()),
+                        ("villager_v2", (0, 70, 0), set()), ("item", (0, 70, 0), set())]
+    mc.removeEntities(0.5, 70, 0.5, 20, entity.COW)
+    mc.removeEntities(0, 70, 0, 20, "villager")
+    mc.removeEntities(0, 70, 0, 20, "ITEM")         # /summon cannot make one
+    mc.removeEntities(0, 70, 0, 20, "CREEPER")
+    assert [(k, x) for k, (x, _, _), _ in bridge.creatures] == [("cow", 30), ("pig", 0)]
+    with pytest.raises(ValueError):
+        mc.removeEntities(0, 70, 0, 20, "player")
+    for kind, why in [("PLAYER", "players cannot be removed"), ("a pig", "no creature called"), (999, "no creature number")]:
+        with pytest.raises(RequestError, match=why):
+            mc.conn.sendReceive(b"world.removeEntities", 0, 70, 0, 20, kind)
+    assert not any("type=player" in c for c in bridge.commands)
+
+
+def test_removing_on_a_fruitjuice_server():
+    class Server:
+        def __init__(self):
+            self.removed = []
+
+        def sendReceive(self, name, *args):
+            name = name.decode()
+            if name == "world.spawnEntity":
+                return "7"
+            if name == "world.getEntities":
+                assert args == (-20, 50, -20, 20, 90, 20, "92")
+                return "1,COW,0.0,70.0,0.0|2,COW,19.0,70.0,19.0"
+            if name == "entity.remove":
+                if args[0] == 7 and 7 in self.removed:
+                    raise RequestError("Fail,no such entity")
+                self.removed.append(args[0])
+                return str(args[0])
+            raise RequestError("Fail,%s is not supported." % name)
+
+    server = Server()
+    mc = Minecraft(server, [])
+    mc.removeEntities(0, 70, 0, 20, entity.COW)
+    assert server.removed == [1]            # the other is in the corner of the box
+    mc.spawnEntity(0, 70, 0, "PIG")
+    mc.spawnEntity(0, 70, 0, "PIG")
+    mc.removeSpawned()
+    assert server.removed == [1, 7]
 
 
 def test_blocks_against_geysers_table():

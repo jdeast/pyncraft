@@ -21,8 +21,9 @@ Then type `/connect localhost:14712` in the game. Scripts and the Scratch page c
 to `localhost`, as if a FruitJuice server were running there. If the game refuses, turn
 websockets on in its settings, and "Require Encrypted Websockets" off.
 
-Placing and filling blocks, reading them, chat, moving the player, titles and spawning
-work, and so do facings and a few other block states. Signs, chests and books do not.
+Placing and filling blocks, reading them, chat, moving the player, titles, and spawning
+and removing creatures work, and so do facings and a few other block states. Signs,
+chests and books do not.
 
 ## Running the examples
 
