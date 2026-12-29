@@ -27,6 +27,12 @@ final class Session {
      * ends is healed again.
      */
     private static final int HEALING_MS = 1200;
+    /** Where a creature holds or wears something, in Bedrock's words. */
+    private static final Map<String, String> WORN = new HashMap<>();
+    static {
+        WORN.put("HAND", "slot.weapon.mainhand"); WORN.put("OFF_HAND", "slot.weapon.offhand"); WORN.put("HEAD", "slot.armor.head");
+        WORN.put("CHEST", "slot.armor.chest"); WORN.put("LEGS", "slot.armor.legs"); WORN.put("FEET", "slot.armor.feet");
+    }
     private static final ExecutorService POOL = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "retry");
         t.setDaemon(true);
@@ -143,6 +149,18 @@ final class Session {
             case "entity.setDirection": count(a, 4, 4); return point(creature(a[0]), Arrays.copyOfRange(a, 1, 4));
             case "entity.setRotation": count(a, 2, 2); return turn(creature(a[0]), degrees(a[1]), "~");
             case "entity.setPitch": count(a, 2, 2); return turn(creature(a[0]), "~", degrees(a[1]));
+            case "entity.setItem": {
+                count(a, 3, 4);
+                String who = creature(a[0]), amount = a.length > 3 ? a[3] : "1";
+                if (!who.startsWith("\"")) return wear(who, a[1], a[2], amount, "");
+                // A command cannot move what a player has there, so it is not replaced.
+                return wear(who, a[1], a[2], amount, " keep").handle((ok, e) -> {
+                    if (e == null) return null;
+                    while (e instanceof CompletionException && e.getCause() != null) e = e.getCause();
+                    throw new CompletionException(String.valueOf(e.getMessage()).contains("replace none slot")
+                            ? new Refused(who.replace("\"", "") + " has something there already") : e);
+                });
+            }
             case "entity.addForce": count(a, 4, 4); push(creature(a[0]), Arrays.copyOfRange(a, 1, 4)); return CompletableFuture.completedFuture(null);
             case "player.setHealth": {
                 // Bedrock can neither set nor read it, only heal and hurt. So heal all the way, and
@@ -241,15 +259,25 @@ final class Session {
     }
 
     private CompletableFuture<?> fillSlot(int[] p, String slot, String item, String amount) throws Refused {
+        return replace(String.format(Locale.US, "block %d %d %d slot.container %s", p[0], p[1], p[2], slot), item, amount);
+    }
+
+    private CompletableFuture<?> replace(String where, String item, String amount) throws Refused {
         String[] what = Blocks.item(item);
         int n = what[0].equals("air") ? 1 : whole(amount);
-        return game.command(String.format(Locale.US, "replaceitem block %d %d %d slot.container %s %s %d %s", p[0], p[1], p[2], slot, what[0], n, what[1]))
+        return game.command(String.format(Locale.US, "replaceitem %s %s %d %s", where, what[0], n, what[1]))
                 .handle((ok, e) -> {
                     if (e == null) return null;
                     while (e instanceof CompletionException && e.getCause() != null) e = e.getCause();
                     throw new CompletionException(String.valueOf(e.getMessage()).contains("Unexpected \"" + what[0] + "\"")
                             ? new Refused("there is no item called " + item.trim()) : e);
                 });
+    }
+
+    private CompletableFuture<?> wear(String who, String where, String item, String amount, String keep) throws Refused {
+        String slot = WORN.get(where.trim().toUpperCase(Locale.ROOT));
+        if (slot == null) throw new Refused("an item goes on HAND, OFF_HAND, HEAD, CHEST, LEGS or FEET, not " + where.trim());
+        return replace("entity " + who + " " + slot + " 0" + keep, item, amount);
     }
 
     /** Done after a while, on a thread that may wait for room to send a command. */
@@ -428,6 +456,15 @@ final class Session {
                 for (String kind : Blocks.removable(a[4]))
                     kill(String.format(Locale.US, "type=%s,x=%.2f,y=%.2f,z=%.2f,r=%.2f", kind, number(a[0]), number(a[1]), number(a[2]), number(a[3])));
                 return "";
+            case "world.setNearestItem":    // for the Scratch page, which goes by what is close
+                count(a, 7, 7);
+                for (String kind : Blocks.removable(a[4])) {
+                    try {
+                        result(wear(String.format(Locale.US, "@e[type=%s,x=%.2f,y=%.2f,z=%.2f,r=%.2f,c=1]", kind, number(a[0]), number(a[1]), number(a[2]), number(a[3])), a[5], a[6], "1", ""));
+                        return "";
+                    } catch (Refused e) { if (!e.getMessage().contains("No targets")) throw e; }
+                }
+                throw new Refused("there is no " + Blocks.javaCreature(Blocks.removable(a[4]).get(0)) + " that close");
             case "world.removeSpawned": count(a, 0, 0); kill("type=!player,tag=" + mark()); return "";
             default: return null;
         }

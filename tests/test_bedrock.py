@@ -63,6 +63,7 @@ class Creature:
         self.kind, self.place, self.tags, self.yaw, self.pitch = kind, list(map(float, place)), set(tags), yaw, pitch
         self.name = name or kind.removesuffix("_v2").replace("_", " ").title()
         self.own = str(-4294967295 * Creature.made)
+        self.worn = {}
 
 
 class PretendGame:
@@ -195,6 +196,18 @@ class PretendGame:
             moved[0].place = to
             if len(w) == 7:
                 moved[0].yaw, moved[0].pitch = [p if v == "~" else float(v) for p, v in zip((moved[0].yaw, moved[0].pitch), w[5:7])]
+        if w[0] == "replaceitem" and w[1] == "entity":
+            found, keep = self.selected(w[2]), w[5] == "keep"
+            if not found:
+                return none
+            item = w[6 if keep else 5]
+            if item == "unicorn":
+                return -2147483648, {"statusMessage": 'Syntax error: Unexpected "unicorn": at "ad 0 >>unicorn<< 1 0"'}
+            for c in found:
+                if keep and w[3] in c.worn:
+                    return -2147352576, {"statusMessage": "Could not replace none slot 0 with 1 * Helmet"}
+                c.worn[w[3]] = item
+            return 0, {}
         if w[0] == "replaceitem":
             where, slot, keep = tuple(map(int, w[2:5])), int(w[6]), w[7] == "keep"
             item, amount, data = w[8 if keep else 7:]
@@ -447,6 +460,40 @@ def test_a_creature_by_its_number(bridge, capsys):
     with pytest.raises(RequestError, match="cannot be removed"):
         mc.entity.remove(mc.getPlayerEntityId("Steve the 2nd"))
     assert "Fail" not in capsys.readouterr().err
+
+
+def test_what_a_creature_wears(bridge, capsys):
+    mc = connect(bridge)
+    far = Creature("armor_stand", (9.5, 64, -3.5))
+    bridge.creatures = [far]
+    i = mc.spawnEntity(3, 64, -4, "ARMOR_STAND")
+    mc.entity.setItem(i, "HEAD", "DIAMOND_HELMET")
+    mc.entity.setItem(i, "off_hand", "SHIELD")
+    mc.getHeight(0, 0)
+    stand = bridge.creatures[1]
+    assert stand.worn == {"slot.armor.head": "diamond_helmet", "slot.weapon.offhand": "shield"} and not far.worn
+    assert "Fail" not in capsys.readouterr().err
+    mc.entity.setItem(i, "NOSE", "SHIELD")
+    mc.entity.setItem(i, "HEAD", "UNICORN")
+    mc.getHeight(0, 0)
+    said = capsys.readouterr().err
+    assert "HEAD, CHEST, LEGS or FEET, not NOSE" in said and "no item called UNICORN" in said
+    # A player's own things are not lost.
+    me = mc.getPlayerEntityId("Steve the 2nd")
+    mc.entity.setItem(me, "FEET", "IRON_BOOTS")
+    mc.entity.setItem(me, "FEET", "DIAMOND_BOOTS")
+    mc.getHeight(0, 0)
+    assert bridge.me.worn == {"slot.armor.feet": "iron_boots"}
+    assert "has something there already" in capsys.readouterr().err
+
+    near = lambda kind, item: mc.conn.sendReceive(b"world.setNearestItem", 1.5, 64, -3.5, 50, kind, "CHEST", item)
+    assert near("30", "IRON_CHESTPLATE") == "" and stand.worn["slot.armor.chest"] == "iron_chestplate" and not far.worn
+    bridge.creatures.append(Creature("zombie_villager_v2", (3, 64, 3)))
+    assert near("ZOMBIE_VILLAGER", "ELYTRA") == "" and bridge.creatures[-1].worn
+    with pytest.raises(RequestError, match="no ZOMBIE that close"):
+        near("54", "ELYTRA")
+    with pytest.raises(RequestError, match="no item called UNICORN"):
+        near("30", "UNICORN")
 
 
 def test_what_is_there(bridge):
