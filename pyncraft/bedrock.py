@@ -627,6 +627,11 @@ def item_name(item):
     return name, int(data or 0)
 
 
+# Where a creature holds or wears something, in Bedrock's words.
+WORN = {"HAND": "slot.weapon.mainhand", "OFF_HAND": "slot.weapon.offhand", "HEAD": "slot.armor.head",
+        "CHEST": "slot.armor.chest", "LEGS": "slot.armor.legs", "FEET": "slot.armor.feet"}
+
+
 def removable(kind):
     """What to look for to remove these: also what /summon cannot make, but
     never players. The villagers that the game makes are its villager_v2."""
@@ -924,10 +929,13 @@ class Session:
         await self.fill_slot(at(x, y, z), "%d" % int(slot), item, amount)
 
     async def fill_slot(self, where, slot, item, amount):
+        await self.replace("block %d %d %d slot.container %s" % (*where, slot), item, amount)
+
+    async def replace(self, where, item, amount):
         name, data = item_name(item)
         amount = 1 if name == "air" else whole(amount)
         try:
-            await self.game.command("replaceitem block %d %d %d slot.container %s %s %d %d" % (*where, slot, name, amount, data))
+            await self.game.command("replaceitem %s %s %d %d" % (where, name, amount, data))
         except Refused as e:
             if 'Unexpected "%s"' % name in str(e):
                 raise Refused("there is no item called " + item.strip()) from None
@@ -1194,6 +1202,34 @@ class Session:
 
     async def do_entity_addForce(self, i, x, y, z):
         self.game.push(await self.creature(i), float(x), float(y), float(z))
+
+    async def do_entity_setItem(self, i, where, item, amount=1):
+        # A command cannot move what a player has there, so it is not replaced.
+        who, player = await self.creature(i), int(i) in self.names
+        try:
+            await self.wear(who, where, item, amount, " keep" if player else "")
+        except Refused as e:
+            if "replace none slot" not in str(e):
+                raise
+            raise Refused("%s has something there already" % self.names[int(i)]) from None
+
+    async def wear(self, who, where, item, amount, keep=""):
+        slot = WORN.get(where.strip().upper())
+        if slot is None:
+            raise Refused("an item goes on HAND, OFF_HAND, HEAD, CHEST, LEGS or FEET, not " + where.strip())
+        await self.replace("entity %s %s 0%s" % (who, slot, keep), item, amount)
+
+    async def get_world_setNearestItem(self, x, y, z, distance, kind, where, item):
+        """For the Scratch page, which goes by what is close and not by numbers."""
+        near = "x=%.2f,y=%.2f,z=%.2f,r=%.2f,c=1" % tuple(map(float, (x, y, z, distance)))
+        for name in removable(kind):
+            try:
+                await self.wear("@e[type=%s,%s]" % (name, near), where, item, 1)
+                return ""
+            except Refused as e:
+                if "No targets" not in str(e):
+                    raise
+        raise Refused("there is no %s that close" % java_creature(name))
 
     async def get_entity_remove(self, i):
         if int(i) in self.names:
