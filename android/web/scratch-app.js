@@ -23,9 +23,16 @@
     const stop = function () { if (window.vm) window.vm.stopAll(); };
     const bar = make("div", "", "");
     bar.id = "pyncraft";
-    const link = make("button", "link", "Minecraft", function () { help.hidden = !help.hidden; });
+    // One card at a time.
+    function toggle(card) {
+        const show = card.hidden;
+        for (const c of [help, examples, files]) c.hidden = true;
+        card.hidden = !show;
+    }
+    const link = make("button", "link", "Minecraft", function () { toggle(help); });
     bar.append(link, make("button", "run", "Run", run), make("button", "stop", "Stop", stop),
-        make("button", "", "Examples", function () { examples.hidden = !examples.hidden; help.hidden = true; }),
+        make("button", "", "Examples", function () { toggle(examples); }),
+        make("button", "", "Save / Open", function () { suggestName(); toggle(files); }),
         make("button", "", "Stage", function () {
             document.body.classList.toggle("stage");
             window.dispatchEvent(new Event("resize"));      // the blocks measure themselves again
@@ -51,7 +58,58 @@
         '<button class="close">Close</button> <a href="/notices.txt">About and licenses</a>';
     help.querySelector(".copy").onclick = function () { tell("copy"); this.textContent = "Copied"; };
     help.querySelector(".close").onclick = function () { help.hidden = true; };
-    document.body.append(bar, help, examples);
+    const files = make("section", "pyncraft-card", "");
+    files.hidden = true;
+    document.body.append(bar, help, examples, files);
+
+    // index.html makes Scratch smaller where there is little room. The page may
+    // have been opened with plenty, and be in the narrow panel now.
+    window.addEventListener("resize", function () {
+        const view = document.querySelector('meta[name="viewport"]');
+        if (window.innerWidth < 820 && view.content !== "width=820") view.content = "width=820";
+    });
+
+    // ---- opening and saving ----
+
+    // Scratch's own File menu is easy to miss, and is the first to go when there is
+    // little room.
+    const named = make("input", "", "");
+    named.type = "text";
+    named.setAttribute("aria-label", "Name of the project");
+    const chooser = make("input", "", "");
+    chooser.type = "file";
+    chooser.hidden = true;
+    chooser.accept = ".sb3,.sb2,.sb,application/octet-stream,application/zip,application/x-zip-compressed";
+    chooser.onchange = function () { const f = chooser.files[0]; chooser.value = ""; if (f) openFile(f); };
+    files.append(make("h2", "", "Save or open"), named,
+        make("button", "", "Save", saveFile),
+        make("button", "", "Open", function () { chooser.click(); }),
+        make("button", "close", "Close", function () { files.hidden = true; }),
+        make("p", "", "Pyncraft also keeps what you are working on by itself. Save it here to have a copy, or before opening something else."), chooser);
+
+    function suggestName() {
+        const title = document.querySelector('input[class*="title-field"]');
+        if (!named.value) named.value = title && title.value || "My project";
+    }
+    async function saveFile() {
+        try {
+            const name = (named.value.trim() || "My project").replace(/[\\/:*?"<>|]+/g, " ").replace(/\.sb3$/i, "");
+            const r = await tell("save?name=" + encodeURIComponent(name + ".sb3"), await window.vm.saveProjectSb3());
+            if (!r.ok) throw new Error("status " + r.status);
+            files.hidden = true;
+        } catch (e) { window.alert("Could not save the project. " + (e && e.message || e)); }
+    }
+    async function openFile(f) {
+        if (!window.confirm("Open " + f.name + "? It takes the place of what is here now.")) return;
+        try {
+            const data = await f.arrayBuffer();
+            window.vm.stopAll();
+            await window.vm.loadProject(data);
+            named.value = f.name.replace(/(\.sb[23]?)?( \(\d+\))?$/i, "");
+            changed = true;
+            files.hidden = true;
+        } catch (e) { window.alert("Could not open " + f.name + ". Is it a Scratch project?"); console.error(e); }
+    }
 
     // ---- examples ----
 
@@ -67,9 +125,9 @@
 
     async function openExample(file) {
         const vm = window.vm;
-        if (!connected) { window.alert("Connect Minecraft first, so that the example can be put where you are."); examples.hidden = true; help.hidden = false; return; }
+        if (!connected) { window.alert("Connect Minecraft first, so that the example can be put where you are."); toggle(help); return; }
         const mine = vm.runtime.targets.some(function (t) { return Object.keys(t.blocks._blocks).length > 0; });
-        if (mine && !window.confirm("Replace the project you have open? Save it first, under File, if you want to keep it.")) return;
+        if (mine && !window.confirm("Replace the project you have open? Save it first, under Save / Open, if you want to keep it.")) return;
         examples.hidden = true;
         try {
             await joining;
@@ -172,7 +230,7 @@
                 seen = news.number;
                 link.classList.toggle("on", news.connected);
                 help.querySelector(".encrypted").hidden = !news.encrypted;
-                if (news.encrypted) help.hidden = false;
+                if (news.encrypted && help.hidden) toggle(help);
                 if (news.connected && !connected) {
                     help.hidden = true;
                     // So that a project need not begin with a connect block.
