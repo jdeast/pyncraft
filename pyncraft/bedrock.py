@@ -128,6 +128,9 @@ JAVA_TO_BEDROCK.update({color + kind: "" for kind in ("_BED", "_BANNER", "_WALL_
     "WHITE", "ORANGE", "MAGENTA", "LIGHT_BLUE", "YELLOW", "LIME", "PINK", "GRAY",
     "LIGHT_GRAY", "CYAN", "PURPLE", "BLUE", "BROWN", "GREEN", "RED", "BLACK")})
 
+# It makes the whole bed, and always a red one.
+JAVA_TO_BEDROCK["RED_BED"] = "bed"
+
 # Bedrock has no block for these, or will not put one down alone. All of the rest
 # in Java's list were tried in Minecraft 1.26.71.
 JAVA_TO_BEDROCK.update(dict.fromkeys((
@@ -538,6 +541,7 @@ FACINGS = [
     ("^small_dripleaf_block$", [_ways('"minecraft:cardinal_direction"="%s"', "west", "east", "north", "south")]),
     ("(^|_)piston$|^end_rod$", [_ways('"facing_direction"=%d', 3, 2, 4, 5, 1, 0)]),
     ("^bell$|^decorated_pot$", [_ways('"direction"=%d', 0, 2, 1, 3)]),
+    ("^bed$", [_ways('"direction"=%d', 2, 0, 3, 1)]),
     # The side it hangs on.
     ("(^|_)torch$", [_ways('"torch_facing_direction"="%s"', "south", "north", "west", "east")]),
     ("^lever$", [_ways('"lever_direction"="%s"', "north", "south", "east", "west")]),
