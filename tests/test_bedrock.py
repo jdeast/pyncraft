@@ -591,12 +591,14 @@ def test_the_old_data_value_is_ignored(bridge, capsys):
     mc.setBlock(1, 70, 1, block.STONE_SLAB)
     mc.setBlocks(1, 71, 1, 2, 71, 2, block.GOLD_BLOCK)
     mc.setBlock(1, 72, 1, 35)
-    mc.setBlock(1, 73, 1, "RED_BED")
+    mc.setBlock(1, 73, 1, "BLUE_BED")
+    mc.setBlock(1, 74, 1, "RED_BED", "EAST")
     assert mc.getHeight(0, 0) == 63
     assert "setblock 1 70 1 normal_stone_slab" in bridge.commands
     assert "fill 1 71 1 2 71 2 gold_block" in bridge.commands
     said = capsys.readouterr().err
-    assert "not by number: 35" in said and "RED_BED cannot be placed" in said
+    assert "not by number: 35" in said and "BLUE_BED cannot be placed" in said
+    assert 'setblock 1 74 1 bed ["direction"=3]' in bridge.commands
 
 
 def test_every_numbered_creature_is_known():
