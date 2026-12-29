@@ -5,8 +5,8 @@ body:not(.stage) [class*="gui_stage-and-target-wrapper"] { display: none !import
 [class*="menu-bar_account-info-group"], [class*="gui_backpack"], [class*="backpack_backpack-container"] { display: none !important; }
 /* Room for the app's own bar. */
 [class*="menu-bar_scratch-logo"], [aria-label="Tutorials"], [class*="menu-bar_divider"] { display: none !important; }
-#pyncraft { position: fixed; top: 0; right: 0; height: 3rem; z-index: 492; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: hsla(260, 100%, 70%, 1); font: 15px system-ui, sans-serif; }
-#pyncraft button { font: inherit; min-height: 36px; padding: 2px 9px; border: 0; border-radius: 6px; background: #fff; color: #1d241b; }
+#pyncraft { position: fixed; top: 0; right: 0; max-width: 100%; box-sizing: border-box; overflow-x: auto; height: 3rem; z-index: 492; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: hsla(260, 100%, 70%, 1); font: 15px system-ui, sans-serif; }
+#pyncraft button { flex: none; font: inherit; min-height: 36px; padding: 2px 9px; border: 0; border-radius: 6px; background: #fff; color: #1d241b; }
 #pyncraft .run { background: #2f7a2b; color: #fff; font-weight: 600; }
 #pyncraft .stop { background: #b3372b; color: #fff; font-weight: 600; }
 #pyncraft .link::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: #d98a1f; }
@@ -16,3 +16,4 @@ body:not(.stage) [class*="gui_stage-and-target-wrapper"] { display: none !import
 .pyncraft-card h2 { font-size: 1.1em; margin: 6px 0; } .pyncraft-card ol { margin: 0; padding-left: 1.4em; list-style: decimal; } .pyncraft-card li { margin: 5px 0; }
 .pyncraft-card button { font: inherit; min-height: 36px; padding: 2px 12px; }
 .pyncraft-card > button { margin: 4px 6px 4px 0; }
+.pyncraft-card input[type="text"] { display: block; font: inherit; width: 100%; box-sizing: border-box; min-height: 40px; margin: 6px 0; padding: 4px 8px; }
